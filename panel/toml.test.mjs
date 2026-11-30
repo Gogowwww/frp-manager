@@ -114,6 +114,19 @@ check('generateProxy : commentaire de fin de l\'en-tête entre guillemets gardé
   assert.ok(out.startsWith('[[proxies]] # note'), out);
 });
 
+check('pause : enabled = false lu, écrit et retiré à la reprise', () => {
+  const src = 'serverAddr = "x"\n\n[[proxies]]\nname = "web"\ntype = "http"\nlocalPort = 8080\ncustomDomains = ["a.example.com"]\nenabled = false\n';
+  const p = proxyFromBlock(parseToml(src).proxies[0]);
+  assert.equal(p.paused, true);
+  assert.deepEqual(p.extras, []);
+  const out = composeClientConfig(src, [p], []);
+  assert.ok(out.includes('type = "http"\nenabled = false'), out);
+  const again = proxyFromBlock(parseToml(out).proxies[0]);
+  assert.equal(again.paused, true);
+  const resumed = composeClientConfig(out, [{ ...p, paused: false }], []);
+  assert.ok(!resumed.includes('enabled ='), resumed);
+});
+
 const src1 = ['metadatas.m = """', '# not a comment', '[[proxies]]', '"""', '', '# journal', '[log]', 'level = "info"', ''].join('\n');
 
 check('mergeConnection : chaîne multi-lignes intacte sous une clé racine ajoutée', () => {

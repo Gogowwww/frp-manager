@@ -987,3 +987,22 @@ legend.fieldset-title + * { clear: both; }
 .nt-check span { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .nt-check input { accent-color: var(--accent); }
 @media (max-width: 760px) { .nt-row { grid-template-columns: minmax(0, 1fr) auto; } }
+
+/* ── Profils de serveur (page Ports) ─────────────────────────────────────── */
+/* Un tunnel en pause reste dans la liste, grisé, avec le badge « En pause ». */
+/* A paused tunnel stays in the list, greyed out, with the "Paused" badge. */
+.row.is-paused .row-name, .row.is-paused .route { opacity: .55; }
+.row.is-paused:hover .route-line { animation: none; }
+.server-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.server-name { font-weight: 600; }
+.server-addr { font-family: var(--font-mono); font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.server-option { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
+.server-option:hover { background: var(--surface-2); }
+.server-option.is-selected { border-color: var(--accent); background: var(--surface-2); }
+.server-option input { margin-top: 3px; accent-color: var(--accent); }
+.server-option-main { min-width: 0; flex: 1; }
+.server-option-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 600; }
+.server-manage { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.server-manage:last-child { border-bottom: 0; }
+.server-manage-main { min-width: 0; flex: 1; }
+.server-manage-actions { display: flex; gap: 2px; }

@@ -8,7 +8,7 @@ import { can, frpcIds, displayName, waitRunning } from '../store.js';
 import {
   h, icon, button, toast, toastError, openDialog, confirmDialog,
   field, setFieldError, input, select, secretInput, switchRow, segmented, emptyState,
-  pageHeader, badge, saveBar, callout,
+  pageHeader, badge, saveBar, callout, card,
 } from '../ui.js';
 import {
   parseToml, composeClientConfig, proxyFromBlock, visitorFromBlock, newProxy, newVisitor,
@@ -38,6 +38,13 @@ const S = {
   certs: [], // certificats du panel (Réglages → Accès)
   proxy: null, // réglage « ports HTTPS en reverse proxy avec certificats »
   certsLoaded: false,
+  // Serveur actuel de la connexion, pour préremplir un profil
+  // Current connection server, to prefill a profile
+  server: { addr: '', port: '7000', token: '', user: '' },
+  // Profils enregistrés pour cette instance (null : pas encore lus)
+  // Profiles saved for this instance (null: not read yet)
+  profiles: null,
+  profilesError: '',
   els: {},
 };
 
@@ -66,6 +73,8 @@ export default {
     const ids = frpcIds();
     S.iid = ids.includes(params.iid) ? params.iid : ids[0] || '';
     S.snapshot = '';
+    S.profiles = null;
+    S.profilesError = '';
     window.addEventListener('beforeunload', beforeUnload);
 
     const actions = [];
@@ -76,8 +85,11 @@ export default {
       sel.addEventListener('change', async () => {
         if (isDirty() && !(await confirmLeave())) { sel.value = S.iid; return; }
         S.iid = sel.value;
+        S.profiles = null;
+        S.profilesError = '';
         replaceParams({ iid: S.iid });
         load();
+        loadProfiles();
       });
       actions.push(sel);
     }
@@ -94,6 +106,7 @@ export default {
 
     S.els.statusHint = h('div');
     S.els.instanceUser = h('div');
+    S.els.server = h('div');
     S.els.proxyList = h('div');
     S.els.proxies = h('div', { class: 'card' }, S.els.proxyList);
     S.els.visitors = h('div', { class: 'card' });
@@ -108,6 +121,7 @@ export default {
       pageHeader({ title: t('tunnels.title'), description: t('tunnels.description'), actions }),
       !can('config.write') && callout({ type: 'neutral', compact: true, iconName: 'eye', title: t('common.readOnly'), text: t('config.readOnly') }),
       S.els.instanceUser,
+      S.els.server,
       S.els.statusHint,
       S.els.proxies,
       h('section', null,
@@ -128,6 +142,7 @@ export default {
       return;
     }
     await load();
+    await loadProfiles();
   },
 
   unmount() {
@@ -168,6 +183,12 @@ async function load(discarded = false) {
     const cfg = parseToml(S.baseText);
     S.serverAddr = cfg.values.serverAddr || '';
     S.instanceUser = cfg.values.user || '';
+    S.server = {
+      addr: S.serverAddr,
+      port: String(cfg.values.serverPort || '7000').replace(/_/g, ''),
+      token: cfg.values['auth.token'] || '',
+      user: cfg.values.user || '',
+    };
     const proxies = cfg.proxies.map(proxyFromBlock);
     const visitors = cfg.visitors.map(visitorFromBlock);
     // Paires X-tcp / X-udp écrites par « TCP + UDP » : une seule ligne
@@ -239,6 +260,7 @@ function discard() {
 function render() {
   if (!S.els.proxies) return;
   renderInstanceUser();
+  renderServerProfiles();
   renderStatusHint();
   renderProxies();
   renderVisitors();
@@ -337,7 +359,280 @@ async function restartFrpc() {
   toast(up ? t('tunnels.restarted', { name: displayName(S.iid) }) : t('tunnels.restartUnknown'), up ? 'success' : 'info');
 }
 
+// ── Profils de serveur ─────────────────────────────────────────────────────
+// ── Server profiles ────────────────────────────────────────────────────────
+
+const profilesURL = (iid) => `/api/instance/${encodeURIComponent(iid)}/profiles`;
+
+/** Serveurs enregistrés pour l'instance : profil actif et liste.
+ *  Saved servers for the instance: active profile and list. */
+async function loadProfiles() {
+  if (!S.iid || !S.els.server) return;
+  const iid = S.iid;
+  try {
+    const d = await apiOk(profilesURL(iid));
+    if (iid !== S.iid || !S.els.server) return;
+    S.profiles = { active: d.active || '', list: Array.isArray(d.profiles) ? d.profiles : [] };
+    S.profilesError = '';
+  } catch (e) {
+    if (iid !== S.iid || !S.els.server) return;
+    S.profiles = { active: '', list: [] };
+    S.profilesError = e.message;
+  }
+  render();
+}
+
+/** Carte « serveur cible » : le profil actif, et de quoi basculer ou gérer.
+ *  "Target server" card: the active profile, and the switch/manage actions. */
+function renderServerProfiles() {
+  const host = S.els.server;
+  if (!host) return;
+  if (!S.profiles) { host.replaceChildren(); return; }
+  const list = S.profiles.list;
+  const active = list.find((p) => p.id === S.profiles.active);
+  const current = S.server;
+  const curAddr = String(current.addr || '').replace(/^\[(.*)\]$/, '$1');
+  const matches = !!active && active.addr === curAddr && String(active.port) === String(current.port);
+
+  const actions = [];
+  if (can('config.write')) {
+    if (list.length) {
+      if (can('instances.control')) actions.push(button(t('tunnels.profiles.switch'), { iconName: 'refresh', onClick: switchServerDialog }));
+      actions.push(button(t('tunnels.profiles.manage'), { variant: 'ghost', iconName: 'settings', onClick: manageProfiles }));
+    } else {
+      actions.push(button(t('tunnels.profiles.addCurrent'), { variant: 'primary', iconName: 'plus', onClick: () => editProfile(null) }));
+    }
+  }
+
+  // Ports en pause dans la config actuelle, pas dans le profil : une pause
+  // faite sur la page est visible tout de suite.
+  // Paused ports in the current config, not in the profile: a pause made on the
+  // page shows immediately.
+  const pausedCount = S.proxies.filter((p) => p.paused).length;
+  let body;
+  if (!list.length) {
+    body = callout({
+      type: S.profilesError ? 'warn' : 'neutral', compact: true, iconName: 'globe',
+      text: S.profilesError ? t('tunnels.profiles.loadError', { msg: S.profilesError }) : t('tunnels.profiles.emptyText'),
+    });
+  } else {
+    body = h('div', { class: 'server-line' },
+      h('span', { class: 'server-name' }, active ? active.name : t('tunnels.profiles.unregistered')),
+      h('span', { class: 'server-addr' }, current.addr ? joinHostPort(current.addr, current.port) : '—'),
+      active && (matches ? badge(t('tunnels.profiles.active'), 'success') : badge(t('tunnels.profiles.custom'), 'warn')),
+      active?.no_http ? badge(t('tunnels.profiles.noHttp'), 'info') : null,
+      pausedCount ? badge(t('tunnels.profiles.pausedCount', { count: pausedCount }), '') : null);
+  }
+
+  host.replaceChildren(card({
+    title: t('tunnels.profiles.title'),
+    description: t('tunnels.profiles.desc'),
+    headActions: actions.length ? h('div', { class: 'row-actions' }, actions) : null,
+    body,
+  }));
+}
+
+/** Choix du serveur à rejoindre, avec l'avertissement des tunnels HTTP/HTTPS.
+ *  Server to join, with the HTTP/HTTPS tunnel warning. */
+async function switchServerDialog() {
+  if (!S.profiles || !S.profiles.list.length) return;
+  if (isDirty()) { toast(t('tunnels.profiles.dirty'), 'error'); return; }
+  const list = S.profiles.list;
+  let chosen = list.some((p) => p.id === S.profiles.active) ? S.profiles.active : list[0].id;
+  const httpCount = S.proxies.filter((p) => p.type === 'http' || p.type === 'https').length;
+  const selected = await openDialog({
+    title: t('tunnels.profiles.switchTitle'),
+    description: t('tunnels.profiles.switchDesc'),
+    size: 'lg',
+    build: ({ close }) => {
+      const warning = h('div');
+      const labels = [];
+      const sync = () => {
+        labels.forEach((l) => l.classList.toggle('is-selected', l.querySelector('input').checked));
+        const p = list.find((x) => x.id === chosen);
+        const parts = [];
+        if (p?.no_http && httpCount) {
+          parts.push(callout({ type: 'warn', compact: true, iconName: 'alert',
+            text: t('tunnels.profiles.noHttpWarn', { count: httpCount }) }));
+        }
+        parts.push(callout({ type: 'neutral', compact: true, iconName: 'info',
+          text: t('tunnels.profiles.restartWarn') }));
+        warning.replaceChildren(...parts);
+      };
+      const rows = list.map((p) => {
+        const radio = h('input', { type: 'radio', name: 'server-profile', value: p.id, checked: p.id === chosen });
+        radio.addEventListener('change', () => { chosen = p.id; sync(); });
+        const label = h('label', { class: 'server-option' },
+          radio,
+          h('div', { class: 'server-option-main' },
+            h('div', { class: 'server-option-name' },
+              p.name,
+              p.id === S.profiles.active ? badge(t('tunnels.profiles.active'), 'success') : null,
+              p.no_http ? badge(t('tunnels.profiles.noHttp'), 'info') : null,
+              p.paused?.length ? badge(t('tunnels.profiles.pausedCount', { count: p.paused.length }), '') : null),
+            h('div', { class: 'server-addr' }, joinHostPort(p.addr, p.port)),
+            p.user ? h('div', { class: 'field-hint' }, t('tunnels.profiles.userLabel', { user: p.user })) : null));
+        labels.push(label);
+        return label;
+      });
+      sync();
+      return {
+        body: [h('div', { class: 'form-stack' }, rows, warning)],
+        foot: [
+          button(t('common.cancel'), { onClick: () => close(undefined) }),
+          button(t('tunnels.profiles.switchConfirm'), { variant: 'primary', iconName: 'refresh', onClick: () => close(chosen) }),
+        ],
+      };
+    },
+  }).result;
+  if (!selected) return;
+  await switchToProfile(selected);
+}
+
+async function switchToProfile(id) {
+  const p = S.profiles?.list.find((x) => x.id === id);
+  toast(t('tunnels.profiles.switching', { name: p?.name || id }), 'info');
+  try {
+    const d = await post(`${profilesURL(S.iid)}/switch`, { id });
+    if (!d.ok) throw new Error(d.msg || t('errors.generic'));
+    toast(d.msg || t('tunnels.profiles.switched', { name: p?.name || id }), d.warning ? 'info' : 'success');
+    if (d.restarted) {
+      const up = await waitRunning(S.iid);
+      if (!up) toast(t('tunnels.restartUnknown'), 'info');
+    }
+    S.snapshot = '';
+    await load();
+    await loadProfiles();
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+/** Gestion des profils : ajouter, modifier, supprimer, tour à tour.
+ *  Profile management: add, edit, delete, one at a time. */
+async function manageProfiles() {
+  for (;;) {
+    const list = S.profiles?.list || [];
+    const action = await openDialog({
+      title: t('tunnels.profiles.manageTitle'),
+      description: t('tunnels.profiles.manageDesc'),
+      size: 'lg',
+      build: ({ close }) => ({
+        body: [
+          list.length
+            ? h('div', { class: 'form-stack' }, list.map((p) => h('div', { class: 'server-manage' },
+              h('div', { class: 'server-manage-main' },
+                h('div', { class: 'server-option-name' },
+                  p.name,
+                  p.id === S.profiles?.active ? badge(t('tunnels.profiles.active'), 'success') : null,
+                  p.no_http ? badge(t('tunnels.profiles.noHttp'), 'info') : null),
+                h('div', { class: 'server-addr' }, joinHostPort(p.addr, p.port))),
+              h('div', { class: 'server-manage-actions' },
+                button('', { variant: 'ghost', size: 'sm', iconName: 'edit', title: t('common.edit'),
+                  onClick: () => close({ act: 'edit', id: p.id }) }),
+                button('', { variant: 'ghost-danger', size: 'sm', iconName: 'trash', title: t('common.delete'),
+                  onClick: () => close({ act: 'delete', id: p.id }) })))))
+            : emptyState({ iconName: 'globe', title: t('tunnels.profiles.emptyTitle'), text: t('tunnels.profiles.emptyText') }),
+        ],
+        foot: [
+          button(t('common.close'), { onClick: () => close(undefined) }),
+          button(t('tunnels.profiles.add'), { variant: 'primary', iconName: 'plus', onClick: () => close({ act: 'add' }) }),
+        ],
+      }),
+    }).result;
+    if (!action) return;
+    if (action.act === 'add') { await editProfile(null); continue; }
+    if (action.act === 'edit') { await editProfile(action.id); continue; }
+    if (action.act === 'delete') {
+      const p = list.find((x) => x.id === action.id);
+      if (!p) continue;
+      const ok = await confirmDialog({
+        title: t('tunnels.profiles.deleteTitle', { name: p.name }),
+        message: t('tunnels.profiles.deleteText'), confirmLabel: t('common.delete'), danger: true,
+      });
+      if (ok) {
+        try { await saveProfiles(list.filter((x) => x.id !== p.id)); toast(t('tunnels.profiles.saved'), 'success'); }
+        catch (e) { toastError(e); }
+      }
+      continue;
+    }
+  }
+}
+
+/** Formulaire d'un profil ; la liste complète est enregistrée d'un coup.
+ *  Profile form; the whole list is saved at once. */
+async function editProfile(id) {
+  const list = S.profiles?.list || [];
+  const existing = id ? list.find((p) => p.id === id) : null;
+  const base = existing || {
+    id: '', name: '', addr: S.server.addr, port: S.server.port || '7000',
+    token: S.server.token, user: S.server.user, no_http: false, paused: [],
+  };
+  const next = await openDialog({
+    title: existing ? t('tunnels.profiles.editTitle', { name: existing.name }) : t('tunnels.profiles.newTitle'),
+    description: t('tunnels.profiles.formDesc'),
+    size: 'sm',
+    build: ({ close }) => {
+      const name = input({ value: base.name, placeholder: t('tunnels.profiles.namePlaceholder'), maxlength: 64, autofocus: true });
+      const addr = input({ value: base.addr, placeholder: 'vps.example.com', mono: true, autocomplete: 'off' });
+      const port = input({ value: String(base.port || '7000'), placeholder: '7000', mono: true, inputmode: 'numeric' });
+      const token = secretInput({ value: base.token, placeholder: t('tunnels.profiles.tokenPlaceholder') });
+      const user = input({ value: base.user || '', placeholder: t('tunnels.profiles.userPlaceholder'), mono: true });
+      const noHttp = switchRow({ label: t('tunnels.profiles.fields.noHttp'), description: t('tunnels.profiles.fields.noHttpHint'), checked: !!base.no_http });
+      const formId = `server-form-${existing?.id || 'new'}`;
+      function submit(e) {
+        e.preventDefault();
+        let ok = true;
+        const check = (ctrl, msg) => { setFieldError(ctrl, msg); if (msg) ok = false; };
+        const nm = name.value.trim();
+        const ad = addr.value.trim();
+        const po = port.value.trim();
+        check(name, !nm ? t('validation.required') : '');
+        check(addr, !ad ? t('validation.required') : '');
+        check(port, !/^\d{1,5}$/.test(po) || +po < 1 || +po > 65535 ? t('validation.port') : '');
+        if (!ok) return;
+        const profile = {
+          ...base, id: existing?.id || '', name: nm, addr: ad, port: Number(po),
+          token: token.input.value, user: user.value.trim(), no_http: noHttp.input.checked,
+          paused: existing?.paused || [],
+        };
+        close(existing ? list.map((p) => (p.id === existing.id ? profile : p)) : [...list, profile]);
+      }
+      return {
+        body: [h('form', { id: formId, class: 'form-stack', onSubmit: submit, novalidate: true },
+          field({ label: t('tunnels.profiles.fields.name'), control: name }),
+          field({ label: t('tunnels.profiles.fields.addr'), hint: t('tunnels.profiles.fields.addrHint'), tomlKey: 'serverAddr', control: addr }),
+          field({ label: t('tunnels.profiles.fields.port'), tomlKey: 'serverPort', control: port }),
+          field({ label: t('tunnels.profiles.fields.token'), hint: t('tunnels.profiles.fields.tokenHint'), tomlKey: 'auth.token', control: token }),
+          field({ label: t('tunnels.profiles.fields.user'), hint: t('tunnels.profiles.fields.userHint'), optional: true, tomlKey: 'user', control: user }),
+          noHttp)],
+        foot: [
+          button(t('common.cancel'), { onClick: () => close(undefined) }),
+          button(existing ? t('common.save') : t('tunnels.profiles.add'), { variant: 'primary', type: 'submit', form: formId }),
+        ],
+      };
+    },
+  }).result;
+  if (!next) return;
+  try {
+    await saveProfiles(next);
+    toast(t('tunnels.profiles.saved'), 'success');
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+async function saveProfiles(list) {
+  const d = await api(profilesURL(S.iid), {
+    method: 'PUT', body: { profiles: list, active: S.profiles?.active || '' },
+  });
+  if (!d.ok) throw new Error(d.msg || t('errors.generic'));
+  S.profiles = { active: d.active || '', list: Array.isArray(d.profiles) ? d.profiles : [] };
+  render();
+}
+
 function publicEndpoint(p) {
+  if (p.paused) return t('tunnels.paused');
   if (hasRemotePort(p.type)) {
     if (p.remotePort) return joinHostPort(S.serverAddr || t('tunnels.server'), p.remotePort);
     return fixHostPort(liveStatus(p.name)?.remote_addr) || t('tunnels.randomPort');
@@ -351,6 +646,7 @@ function publicEndpoint(p) {
  *  Public address to copy: only a real address ("IP:port" or a single
  *  domain), never a placeholder text, a range or a list. */
 function publicCopyValue(p) {
+  if (p.paused) return '';
   // Plage, quel que soit le type : plusieurs adresses (ou un domaine à {port})
   // Range, whatever the type: several addresses (or a domain with {port})
   if (isRanged(p)) return '';
@@ -430,6 +726,7 @@ function route(fromLabel, from, toLabel, to, fromIsText = false, fromCopy = '') 
 function proxyRow(p) {
   const flags = [];
   if (isRanged(p)) flags.push(badge(t('tunnels.flags.range', { count: portSpecCount(p.localPort) }), ''));
+  if (p.paused) flags.push(badge(t('tunnels.flags.paused'), 'info'));
   if (p.proxyProtocol) flags.push(badge(t('tunnels.flags.proxyProtocol', { v: p.proxyProtocol }), ''));
   if (p.encryption) flags.push(badge(t('tunnels.flags.encrypted'), ''));
   if (p.compression) flags.push(badge(t('tunnels.flags.compressed'), ''));
@@ -448,7 +745,7 @@ function proxyRow(p) {
   // TCP + UDP: one badge per protocol, the real tunnel names in the tooltip
   const halves = splitPair(p);
   return h('li', {
-    class: `row${state ? ` is-${state}` : ''}`, dataset: { state: state ? t(`common.state.${state}`) : '' },
+    class: `row${state ? ` is-${state}` : ''}${p.paused ? ' is-paused' : ''}`, dataset: { state: state ? t(`common.state.${state}`) : '' },
     tabindex: '0', onClick: open, onKeydown: (e) => { if (e.key === 'Enter') open(); },
   },
   h('div', { class: 'row-name' },
@@ -458,6 +755,11 @@ function proxyRow(p) {
     hasSecret(p.type) || (serverPicked(p) && !live?.remote_addr) || (hasDomains(p.type) && !p.domains), publicCopyValue(p)),
   h('div', { class: 'row-flags' }, flags),
   h('div', { class: 'row-actions' },
+    can('config.write') && button('', {
+      variant: 'ghost', size: 'sm', iconName: p.paused ? 'play' : 'pause',
+      title: p.paused ? t('tunnels.resume') : t('tunnels.pause'),
+      onClick: (e) => { e.stopPropagation(); toggleProxyPaused(p); },
+    }),
     button('', { variant: 'ghost', size: 'sm', iconName: 'edit', title: t('common.edit'), onClick: (e) => { e.stopPropagation(); open(); } }),
     button('', { variant: 'ghost-danger', size: 'sm', iconName: 'trash', title: t('common.delete'), onClick: (e) => { e.stopPropagation(); removeProxy(p); } })));
 }
@@ -484,6 +786,11 @@ function renderVisitors() {
       button('', { variant: 'ghost', size: 'sm', iconName: 'edit', title: t('common.edit'), onClick: (e) => { e.stopPropagation(); open(); } }),
       button('', { variant: 'ghost-danger', size: 'sm', iconName: 'trash', title: t('common.delete'), onClick: (e) => { e.stopPropagation(); removeVisitor(v); } })));
   })));
+}
+
+function toggleProxyPaused(p) {
+  S.proxies = S.proxies.map((x) => (x.uid === p.uid ? { ...x, paused: !x.paused } : x));
+  render();
 }
 
 async function removeProxy(p) {
@@ -718,6 +1025,7 @@ async function editProxy(existing) {
       const ppField = field({ label: t('tunnels.fields.proxyProtocol'), hint: t('tunnels.fields.proxyProtocolHint'), tomlKey: 'transport.proxyProtocolVersion', control: ppv });
       const encryption = switchRow({ label: t('tunnels.fields.encryption'), description: t('tunnels.fields.encryptionHint'), checked: draft.encryption });
       const compression = switchRow({ label: t('tunnels.fields.compression'), description: t('tunnels.fields.compressionHint'), checked: draft.compression });
+      const paused = switchRow({ label: t('tunnels.fields.paused'), description: t('tunnels.fields.pausedHint'), checked: !!draft.paused });
 
       // TCP + UDP se comporte comme TCP pour les champs affichés
       // TCP + UDP behaves like TCP for the fields shown
@@ -819,6 +1127,7 @@ async function editProxy(existing) {
           domains: domains.value.trim(),
           secretKey: secret.input.value,
           proxyProtocol: ppv.value,
+          paused: paused.input.checked,
           encryption: encryption.input.checked,
           compression: compression.input.checked,
           certPlugin: chosenCert ? (certMode.value || 'https2http') : keepCert ? draft.certPlugin || 'https2http' : '',
@@ -849,9 +1158,9 @@ async function editProxy(existing) {
           h('fieldset', { class: 'fieldset' },
             h('legend', { class: 'fieldset-title' }, t('tunnels.fields.publicAccess')),
             httpsNote, remoteField, domainsField, certField, certModeField, secretField),
-          h('details', { class: 'fieldset disclosure-inline', open: draft.encryption || draft.compression || !!draft.proxyProtocol || null },
+          h('details', { class: 'fieldset disclosure-inline', open: draft.encryption || draft.compression || !!draft.proxyProtocol || draft.paused || null },
             h('summary', null, icon('chevron-down'), t('tunnels.fields.options')),
-            h('div', { class: 'form-stack', style: { paddingTop: '12px' } }, ppField, encryption, compression)),
+            h('div', { class: 'form-stack', style: { paddingTop: '12px' } }, ppField, encryption, compression, paused)),
           draft.extras.length ? h('p', { class: 'field-hint' }, t('tunnels.extrasKept', { keys: draft.extras.map(([k]) => k).join(', ') })) : null)],
         foot: [
           button(t('common.cancel'), { onClick: () => close(false) }),

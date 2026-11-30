@@ -38,7 +38,7 @@ Pas encore prêt à installer ? La [démo en ligne](https://frp-manager.org/demo
 ## Fonctionnalités
 
 - **Tableau de bord** : détection automatique des services systemd frps/frpc, des binaires, des configurations et des conteneurs Docker, ou, avec Docker, frps et frpc lancés par le panel lui-même ; démarrer, arrêter, redémarrer, démarrage automatique ; état en direct par WebSocket ; surnoms ; un service frps/frpc supprimé se réinstalle en un clic.
-- **Ports (frpc)** : liste lisible (`vps.example.net:25565 → 127.0.0.1:25565`) et éditeur guidé pour `tcp`, `udp`, `http`, `https`, `stcp`, `xtcp` et les visiteurs, avec options PROXY protocol, chiffrement et compression, le même port en TCP et en UDP d'un coup, et des [plages de ports](https://frp-manager.org/fr/docs/installation/#ports--tcp--udp-et-plages-de-ports) (`30000-30010`). Les réglages que l'éditeur ne gère pas sont conservés tels quels. Un port laissé sans numéro reçoit son port public du serveur ; le panel peut l'afficher, après confirmation, par le tableau de bord local de frpc (voir [SECURITY](.github/SECURITY.md), en anglais).
+- **Ports (frpc)** : liste lisible (`vps.example.net:25565 → 127.0.0.1:25565`) et éditeur guidé pour `tcp`, `udp`, `http`, `https`, `stcp`, `xtcp` et les visiteurs, avec options PROXY protocol, chiffrement et compression, le même port en TCP et en UDP d'un coup, et des [plages de ports](https://frp-manager.org/fr/docs/installation/#ports--tcp--udp-et-plages-de-ports) (`30000-30010`). Les réglages que l'éditeur ne gère pas sont conservés tels quels. Un port laissé sans numéro reçoit son port public du serveur ; le panel peut l'afficher, après confirmation, par le tableau de bord local de frpc (voir [SECURITY](.github/SECURITY.md), en anglais). Un tunnel peut être mis en pause sans être supprimé, et des profils de serveur font basculer un frpc entre plusieurs frps sans recréer les tunnels ; un serveur sans HTTP/HTTPS met les tunnels http/https en pause à la bascule.
 - **Clients (frps)** : qui est connecté au serveur et quels ports chaque client héberge, lus depuis le tableau de bord de frps — que le panel active à votre place, en un clic et avec un mot de passe aléatoire, y compris pour un frps en conteneur.
 - **Pare-feu (frps)** : règles « autoriser seulement » ou « bloquer » par adresse, réseau ou fournisseur entier (numéro d'AS), appliquées dans le noyau avec nftables avant le NAT de Docker ; connexions bloquées en temps réel ; listes communautaires facultatives.
 - **Configuration** : réglages de frps et frpc par sections, chaque champ affichant sa clé TOML ; les configurations sont vérifiées avant d'être écrites.
@@ -111,6 +111,6 @@ Signalements de bugs, idées, traductions et pull requests sont les bienvenus : 
 
 ## Développement
 
-FRP Manager est développé avec l'aide d'un assistant de programmation IA ([Claude](https://claude.ai)). Chaque nouvelle version sort d'abord en pré-release, pour être testée avant de devenir une release.
+Chaque nouvelle version sort d'abord en pré-release, pour être testée avant de devenir une release.
 
 [![Star History Chart](https://api.star-history.com/chart?repos=Gogowwww/frp-manager&type=date&legend=bottom-right)](https://www.star-history.com/?repos=Gogowwww%2Ffrp-manager&type=date&legend=bottom-right)

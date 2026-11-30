@@ -530,7 +530,7 @@ func init() {
 		safe := J{}
 		for k, v := range cfg() {
 			switch k {
-			case "password_hash", "secret_key", "webhooks", "users", "oidc", "firewall", ownerPasskeysKey, "sessions":
+			case "password_hash", "secret_key", "webhooks", "users", "oidc", "firewall", ownerPasskeysKey, "sessions", serverProfilesKey:
 			default:
 				safe[k] = v
 			}
@@ -1430,7 +1430,24 @@ func tomlErrorText(err error) string {
 
 // writeConfigFile → (ok, message, code HTTP).
 func (l Lang) writeConfigFile(p, content string) (bool, string, int) {
-	real, err := l.safeConfigPath(p)
+	return l.writeConfigFileAt(p, content, false)
+}
+
+// writeConfigFileAt → (ok, message, code HTTP). trusted autorise un chemin
+// découvert dans les montages Docker, hors des dossiers de config habituels.
+// writeConfigFileAt → (ok, message, HTTP code). trusted allows a path found in
+// Docker mounts, outside the usual config directories.
+func (l Lang) writeConfigFileAt(p, content string, trusted bool) (bool, string, int) {
+	real := realPath(p)
+	var err error
+	if trusted {
+		if ext := filepath.Ext(real); !hasConfigSuffix(ext) || ext == "" {
+			list := strings.Join(configSuffixes, ", ")
+			err = errors.New(l.M(p+" : extension refusée (attendu "+list+")", p+": extension rejected (expected "+list+")"))
+		}
+	} else {
+		real, err = l.safeConfigPath(p)
+	}
 	if err == nil {
 		err = l.validateConfigContent(real, content)
 	}
@@ -1454,6 +1471,7 @@ func (l Lang) writeConfigFile(p, content string) (bool, string, int) {
 func (l Lang) writeInstanceConfig(inst *Instance, content string) (bool, string, int) {
 	if inst.Source == "docker" {
 		cfgPath := ""
+		trusted := false
 		// Chercher via docker inspect → Mounts
 		if st, data := dockerAPI("GET", "/containers/"+inst.ContainerName+"/json", nil); st == 200 {
 			if ins, ok := data.(map[string]any); ok {
@@ -1466,12 +1484,14 @@ func (l Lang) writeInstanceConfig(inst *Instance, content string) (bool, string,
 					ext := filepath.Ext(src)
 					if (ext == ".toml" || ext == ".ini") && strings.Contains(strings.ToLower(filepath.Base(src)), "frpc") {
 						cfgPath = src
+						trusted = true
 						break
 					}
 					if st, err := os.Stat(src); err == nil && st.IsDir() {
 						if m, _ := filepath.Glob(filepath.Join(src, "frpc*.toml")); len(m) > 0 {
 							sort.Strings(m)
 							cfgPath = m[0]
+							trusted = true
 						}
 					}
 					if cfgPath != "" {
@@ -1493,7 +1513,7 @@ func (l Lang) writeInstanceConfig(inst *Instance, content string) (bool, string,
 		if cfgPath == "" {
 			cfgPath = filepath.Join(frpConfDir, "frpc.toml")
 		}
-		return l.writeConfigFile(cfgPath, content)
+		return l.writeConfigFileAt(cfgPath, content, trusted)
 	}
 	if inst.Config == "" {
 		return false, l.M("Aucun fichier de config associé", "No configuration file associated"), 400

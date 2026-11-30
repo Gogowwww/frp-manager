@@ -1328,7 +1328,7 @@ export const hasSecret = (type) => type === 'stcp' || type === 'xtcp';
 export const HTTPS_PLUGIN_TYPES = ['https2http', 'https2https'];
 
 const PROXY_KEYS = new Set([
-  'name', 'type', 'localIP', 'localPort', 'remotePort', 'customDomains', 'secretKey',
+  'name', 'type', 'enabled', 'localIP', 'localPort', 'remotePort', 'customDomains', 'secretKey',
   'transport.useCompression', 'transport.useEncryption', 'transport.proxyProtocolVersion',
 ]);
 const VISITOR_KEYS = new Set(['name', 'type', 'serverName', 'secretKey', 'bindAddr', 'bindPort']);
@@ -1517,6 +1517,7 @@ export function proxyFromBlock(block) {
     uid: uid(),
     name: range ? (v.name || '').replace(new RegExp(`-?${LOOP_FIRST}$`), '') : v.name || '',
     type: PROXY_TYPES.includes(v.type) ? v.type : (v.type || 'tcp'),
+    paused: String(v.enabled).toLowerCase() === 'false',
     localIP: v.localIP || '127.0.0.1',
     localPort: range ? range.local : intText(v.localPort),
     // remotePort = 0 : port attribué par le serveur, comme s'il était absent
@@ -1593,7 +1594,7 @@ export function randomPort() {
 
 export function newProxy() {
   return {
-    uid: uid(), name: '', type: 'tcp', localIP: '127.0.0.1', localPort: '', remotePort: '',
+    uid: uid(), name: '', type: 'tcp', paused: false, localIP: '127.0.0.1', localPort: '', remotePort: '',
     domains: '', secretKey: '', proxyProtocol: '', compression: false, encryption: false, extras: [], comments: [],
     certPlugin: '', certCrt: '', certKey: '', certHost: '',
   };
@@ -1644,6 +1645,7 @@ export function generateProxy(p) {
   const L = ranged
     ? [head, '[[proxies]]', `name = ${str(`${p.name}-${port}`)}`, `type = ${str(p.type)}`]
     : ['[[proxies]]', `name = ${str(p.name)}`, `type = ${str(p.type)}`];
+  if (p.paused) L.push('enabled = false');
   if (p.localIP) L.push(`localIP = ${str(unbracket(p.localIP))}`);
   if (ranged) L.push(`localPort = ${port}`);
   else if (p.localPort) L.push(`localPort = ${p.localPort}`);

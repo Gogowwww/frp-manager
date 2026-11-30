@@ -38,7 +38,7 @@ Not ready to install? The [live demo](https://frp-manager.org/demo/) runs the re
 ## Features
 
 - **Dashboard**: automatic detection of frps/frpc systemd services, binaries, configs and Docker containers, or, with Docker, frps and frpc run by the panel itself; start, stop, restart, start on boot; live status over WebSocket; nicknames; a deleted frps/frpc service can be reinstalled in one click.
-- **Ports (frpc)** : readable list (`vps.example.net:25565 → 127.0.0.1:25565`) and a guided editor for `tcp`, `udp`, `http`, `https`, `stcp`, `xtcp` and visitors, with PROXY protocol, encryption and compression options, the same port in TCP and UDP at once, and [port ranges](https://frp-manager.org/docs/installation/#ports-tcp--udp-and-port-ranges) (`30000-30010`). Settings the editor does not handle are kept as they are. A port left without a number gets its public port from the server; the panel can show it, after a confirmation, through frpc's local dashboard (see [SECURITY](.github/SECURITY.md)).
+- **Ports (frpc)** : readable list (`vps.example.net:25565 → 127.0.0.1:25565`) and a guided editor for `tcp`, `udp`, `http`, `https`, `stcp`, `xtcp` and visitors, with PROXY protocol, encryption and compression options, the same port in TCP and UDP at once, and [port ranges](https://frp-manager.org/docs/installation/#ports-tcp--udp-and-port-ranges) (`30000-30010`). Settings the editor does not handle are kept as they are. A port left without a number gets its public port from the server; the panel can show it, after a confirmation, through frpc's local dashboard (see [SECURITY](.github/SECURITY.md)). A tunnel can be paused without being removed, and server profiles switch an frpc between several frps without recreating the tunnels; a server without HTTP/HTTPS pauses the http/https tunnels when selected.
 - **Clients (frps)**: who is connected to the server and which ports each client hosts, read from frps's own dashboard — which the panel turns on for you in one click, with a random password, containers included.
 - **Firewall (frps)**: allow-only or block rules by address, network or whole provider (AS number), applied in the kernel with nftables before Docker's NAT; blocked connections in real time; optional community lists.
 - **Configuration**: frps and frpc settings in sections, each field showing its TOML key; configs are parsed before being written.
@@ -111,6 +111,6 @@ Bug reports, ideas, translations and pull requests are welcome: see [CONTRIBUTIN
 
 ## Development
 
-FRP Manager is developed with the help of an AI coding assistant ([Claude](https://claude.ai)). New versions ship as pre-releases first, to be tested before being promoted to a release.
+New versions ship as pre-releases first, to be tested before being promoted to a release.
 
 [![Star History Chart](https://api.star-history.com/chart?repos=Gogowwww/frp-manager&type=date&legend=bottom-right)](https://www.star-history.com/?repos=Gogowwww%2Ffrp-manager&type=date&legend=bottom-right)

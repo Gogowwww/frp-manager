@@ -165,6 +165,31 @@ func TestFrpTemplateValidation(t *testing.T) {
 	}
 }
 
+func TestDockerMountWriteOutsideSearchPaths(t *testing.T) {
+	e := setup(t)
+	search := filepath.Join(e.dir, "frp")
+	os.MkdirAll(search, 0o755)
+	configSearchPaths = []string{search}
+	mount := filepath.Join(e.dir, "mounts", "conf")
+	os.MkdirAll(mount, 0o755)
+	target := filepath.Join(mount, "frpc.toml")
+	os.WriteFile(target, []byte(validTOML), 0o644)
+	if ok, _, code := FR.writeConfigFile(target, validTOML); ok || code != 400 {
+		t.Fatal("écriture hors dossiers acceptée sans confiance")
+	}
+	next := strings.Replace(validTOML, "7000", "7001", 1)
+	ok, msg, code := FR.writeConfigFileAt(target, next, true)
+	if !ok || code != 200 {
+		t.Fatalf("%v %d %s", ok, code, msg)
+	}
+	if b, _ := os.ReadFile(target); !strings.Contains(string(b), "7001") {
+		t.Fatal("fichier non écrit")
+	}
+	if ok, _, code := FR.writeConfigFileAt(filepath.Join(mount, "frpc.conf"), validTOML, true); ok || code != 400 {
+		t.Fatal("extension non TOML acceptée")
+	}
+}
+
 func TestInvalidTOMLNeverWritten(t *testing.T) {
 	e := setup(t)
 	dir := filepath.Join(e.dir, "frp")
