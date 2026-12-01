@@ -15,7 +15,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -290,12 +293,12 @@ func (l Lang) buildProxyMove(src, dst *Instance, names []string) (*proxyMove, er
 		return nil, errors.New(l.M("Aucun tunnel à déplacer.", "No tunnel to move."))
 	}
 
-	srcContent, srcPath, ok := profileConfigText(src)
+	srcContent, srcPath, ok := instanceConfigText(src)
 	if !ok || strings.TrimSpace(srcContent) == "" {
 		return nil, errors.New(l.M("Configuration de "+src.ID+" illisible ou introuvable.",
 			"Configuration of "+src.ID+" unreadable or missing."))
 	}
-	dstContent, dstPath, ok := profileConfigText(dst)
+	dstContent, dstPath, ok := instanceConfigText(dst)
 	if !ok || strings.TrimSpace(dstContent) == "" {
 		return nil, errors.New(l.M("Configuration de "+dst.ID+" illisible ou introuvable.",
 			"Configuration of "+dst.ID+" unreadable or missing."))
@@ -368,7 +371,7 @@ func (l Lang) buildProxyMove(src, dst *Instance, names []string) (*proxyMove, er
 		if id == src.ID || id == dst.ID || inst.Type != "frpc" {
 			continue
 		}
-		content, _, ok := profileConfigText(inst)
+		content, _, ok := instanceConfigText(inst)
 		if !ok {
 			continue
 		}
@@ -550,4 +553,70 @@ func init() {
 			}
 			c.JSON(res)
 		}))
+}
+
+// unbracketAddr retire les crochets d'une IPv6 (« [::1] » → « ::1 ») : frp les
+// ajoute lui-même.
+// unbracketAddr removes the brackets of an IPv6 ("[::1]" → "::1"): frp adds
+// them itself.
+func unbracketAddr(addr string) string {
+	if len(addr) > 1 && addr[0] == '[' && addr[len(addr)-1] == ']' {
+		return addr[1 : len(addr)-1]
+	}
+	return addr
+}
+
+// instanceConfigText : texte et chemin de validation de la config d'une
+// instance frpc (fichier monté pour un conteneur).
+// instanceConfigText: text and validation path of an frpc instance's config
+// (mounted file for a container).
+func instanceConfigText(inst *Instance) (string, string, bool) {
+	if inst.Source == "docker" {
+		content, ok := dockerFrpcConfig(inst.ContainerName)
+		return validUTF8(content), filepath.Join(frpConfDir, inst.ID+".toml"), ok
+	}
+	if inst.Config == "" {
+		return "", "", false
+	}
+	b, err := os.ReadFile(inst.Config)
+	return validUTF8(string(b)), inst.Config, err == nil
+}
+
+// tomlLineValue : valeur d'une ligne « clé = valeur », sans commentaire de fin
+// ni guillemets.
+// tomlLineValue: value of a "key = value" line, without the end comment or
+// quotes.
+func tomlLineValue(line string) string {
+	_, raw, ok := cutTOMLKey(line)
+	if !ok {
+		return ""
+	}
+	raw = strings.TrimSpace(raw)
+	var quote byte
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		switch {
+		case quote != 0:
+			if c == '\\' && quote == '"' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '#':
+			raw = strings.TrimSpace(raw[:i])
+			i = len(raw)
+		}
+	}
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		if s, err := strconv.Unquote(raw); err == nil {
+			return s
+		}
+		return raw[1 : len(raw)-1]
+	}
+	if len(raw) >= 2 && raw[0] == '\'' && raw[len(raw)-1] == '\'' {
+		return raw[1 : len(raw)-1]
+	}
+	return raw
 }

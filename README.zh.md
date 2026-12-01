@@ -38,7 +38,7 @@ unzip frp-manager.zip && cd frp-manager && sudo bash install.sh
 ## 功能
 
 - **仪表盘**：自动检测 frps/frpc 的 systemd 服务、二进制文件、配置和 Docker 容器；使用 Docker 时，也可以由面板自行启动 frps 和 frpc。支持启动、停止、重启、开机自启，通过 WebSocket 显示实时状态，设置昵称，一键重装已删除的 frps/frpc 服务。
-- **端口（frpc）**：可读的列表（`vps.example.net:25565 → 127.0.0.1:25565`），以及针对 `tcp`、`udp`、`http`、`https`、`stcp`、`xtcp` 和访问者的向导式编辑器。支持 PROXY 协议、加密和压缩，同一端口同时用于 TCP 和 UDP，以及[端口范围](https://frp-manager.org/zh/docs/installation/)（`30000-30010`）。编辑器不处理的设置会保持不变。未指定编号的端口会由服务器分配公网端口；确认后，面板可以通过 frpc 的本地仪表盘显示它（参见 [SECURITY](.github/SECURITY.md)）。隧道可以暂停而不被删除；服务器配置文件可让 frpc 在多个 frps 之间切换而无需重新创建隧道；没有 HTTP/HTTPS 的服务器会在切换时暂停 http/https 隧道。端口可以移动到另一个 frpc 实例，并显示防火墙、DNS 和访客检查清单。
+- **端口（frpc）**：可读的列表（`vps.example.net:25565 → 127.0.0.1:25565`），以及针对 `tcp`、`udp`、`http`、`https`、`stcp`、`xtcp` 和访问者的向导式编辑器。支持 PROXY 协议、加密和压缩，同一端口同时用于 TCP 和 UDP，以及[端口范围](https://frp-manager.org/zh/docs/installation/)（`30000-30010`）。编辑器不处理的设置会保持不变。未指定编号的端口会由服务器分配公网端口；确认后，面板可以通过 frpc 的本地仪表盘显示它（参见 [SECURITY](.github/SECURITY.md)）。隧道可以暂停而不被删除。端口可以移动到另一个 frpc 实例，并显示防火墙、DNS 和访客检查清单。
 - **防火墙（frps）**：按地址、网络或整个提供商（AS 号）设置仅允许或阻止规则，在内核中通过 nftables 于 Docker NAT 之前生效；实时显示被阻止的连接；可选社区列表。
 - **配置**：按区块显示 frps 和 frpc 设置，每个字段都标注对应的 TOML 键；写入前会先解析配置。
 - **日志**：systemd 日志、日志文件、面板启动的 frps/frpc 输出，或 Docker 容器日志，通过 WebSocket（SSE 回退）实时显示，并支持过滤。
