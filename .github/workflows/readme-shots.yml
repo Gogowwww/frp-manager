@@ -1,0 +1,55 @@
+# GitHub Actions : contrôle de fraîcheur des captures du README.
+#
+# Chaque capture (.github/img/*.png) doit avoir été modifiée au moins une fois
+# depuis le commit de la dernière release : sinon elle montre une interface
+# antérieure. Le contrôle échoue et liste les images à refaire.
+#
+# Déclencheurs : chaque modification des captures ou du script, chaque release
+# définitive, et une passe hebdomadaire (une release peut être publiée sans
+# nouveau commit sur main).
+#
+# Check that every README screenshot was modified since the latest release:
+# otherwise it shows an older interface. The check fails and lists the images
+# to regenerate.
+#
+# Triggers: changes to the screenshots or the script, every final release, and
+# a weekly run (a release can be published without a new commit on main).
+
+name: Captures README
+
+on:
+  schedule:
+    - cron: '43 5 * * 1'
+  workflow_dispatch:
+  release:
+    types: [released]
+  push:
+    paths:
+      - '.github/img/**'
+      - '.github/scripts/check-readme-shots.cjs'
+      - '.github/workflows/readme-shots.yml'
+  pull_request:
+    paths:
+      - '.github/img/**'
+      - '.github/scripts/check-readme-shots.cjs'
+      - '.github/workflows/readme-shots.yml'
+
+permissions: {}
+
+jobs:
+  fraicheur:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # tags et historique des captures / tags and screenshot history
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Vérifier la fraîcheur des captures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/check-readme-shots.cjs
