@@ -13,7 +13,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -434,31 +433,27 @@ func (l Lang) buildProxyMove(src, dst *Instance, names []string) (*proxyMove, er
 	return m, nil
 }
 
-// restartMovedInstance redémarre une instance si elle tourne, sans échouer le
-// déplacement quand le redémarrage échoue : la configuration est déjà écrite.
-// restartMovedInstance restarts an instance if it is running, without failing
-// the move when the restart fails: the configuration is already written.
-func (l Lang) restartMovedInstance(inst *Instance) (bool, string) {
+// applyMovedInstance applique la configuration écrite par le déplacement, si
+// l'instance tourne : rechargement à chaud quand frpc le permet, redémarrage
+// automatique sinon. Un échec n'échoue pas le déplacement (la configuration est
+// déjà écrite) : il devient un avertissement.
+// applyMovedInstance applies the configuration written by the move, when the
+// instance runs: hot reload when frpc allows it, an automatic restart otherwise.
+// A failure does not fail the move (the configuration is already written): it
+// becomes a warning.
+func (l Lang) applyMovedInstance(inst *Instance, before, after string) (bool, bool, string) {
 	if !instanceRunning(inst.ID) {
-		return false, ""
+		return false, false, ""
 	}
 	notePanelAction(inst.ID)
-	if inst.Source == "docker" {
-		st, _ := dockerAPI("POST", "/containers/"+inst.ContainerName+"/restart", nil)
-		if st == http.StatusOK || st == http.StatusNoContent {
-			return true, ""
+	applied, restarted, note := l.applyConfig(inst, before, after)
+	if !applied {
+		if note == "" {
+			note = l.M("configuration non appliquée", "configuration not applied")
 		}
-		return false, l.M(fmt.Sprintf("frpc n'a pas redémarré (Docker HTTP %d) : redémarrez-le depuis son tableau de bord.", st),
-			fmt.Sprintf("frpc did not restart (Docker HTTP %d): restart it from its dashboard.", st))
+		return false, false, note
 	}
-	if ok, out := l.serviceAction(inst.Service, "restart"); ok {
-		return true, ""
-	} else {
-		if out == "" {
-			out = l.M("commande refusée", "command rejected")
-		}
-		return false, l.M("frpc n'a pas redémarré : "+out, "frpc did not restart: "+out)
-	}
+	return true, restarted, ""
 }
 
 // moveProxyBlocks prépare puis écrit le déplacement. dryRun ne touche à rien.
@@ -492,10 +487,10 @@ func (l Lang) moveProxyBlocks(src, dst *Instance, names []string, dryRun bool) (
 	// que la cible ne les ouvre.
 	// Source first: on the same frps, it releases the name and port before the
 	// target opens them.
-	srcRestarted, srcWarn := l.restartMovedInstance(m.src)
+	srcApplied, srcRestarted, srcWarn := l.applyMovedInstance(m.src, m.srcContent, m.srcNext)
 	dstRestarted, dstWarn := false, ""
-	if !m.srcRunning || srcRestarted {
-		dstRestarted, dstWarn = l.restartMovedInstance(m.dst)
+	if !m.srcRunning || srcApplied {
+		_, dstRestarted, dstWarn = l.applyMovedInstance(m.dst, m.dstContent, m.dstNext)
 	}
 	warnings := []string{}
 	for _, w := range []string{srcWarn, dstWarn} {

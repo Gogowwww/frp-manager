@@ -99,9 +99,7 @@ export default {
     S.els.visitors = h('div', { class: 'card' });
     S.els.savebar = saveBar({
       onDiscard: discard,
-      onSave: () => save(false),
-      onSaveRestart: () => save(true),
-      restartLabel: t('tunnels.saveRestart'),
+      onSave: save,
     });
 
     view.append(h('div', { class: 'page' },
@@ -291,7 +289,7 @@ function renderStatusHint() {
       hint = callout({ type: 'info', compact: true, text: t('tunnels.randomPortNoAdmin'), actions });
     } else if (!st.reachable) {
       hint = callout({ type: 'warn', compact: true, text: t('tunnels.randomPortUnreachable'),
-        actions: fixable ? [button(t('tunnels.restartFrpc'), { size: 'sm', onClick: (e) => { e.currentTarget.disabled = true; restartFrpc().then(() => load()); } })] : [] });
+        actions: fixable ? [button(t('tunnels.reloadFrpc'), { size: 'sm', onClick: (e) => { e.currentTarget.disabled = true; reloadFrpc().then(() => load()); } })] : [] });
     }
   }
   host.replaceChildren(...(hint ? [hint] : []));
@@ -323,18 +321,27 @@ async function showAssigned(btn) {
   try {
     const d = await post(`/api/instance/${encodeURIComponent(S.iid)}/proxies/admin`);
     if (!d.ok) throw new Error(d.msg || t('errors.generic'));
-    await restartFrpc();
+    // Le panel applique lui-même la config : frpc redémarre, on attend qu'il réponde
+    // The panel applies the config itself: frpc restarts, wait until it answers
+    if (d.restarted) {
+      toast(t('tunnels.restarting', { name: displayName(S.iid) }), 'info');
+      await waitRunning(S.iid);
+    }
   } catch (e) {
     toastError(e);
   }
   await load();
 }
 
-async function restartFrpc() {
-  toast(t('tunnels.restarting', { name: displayName(S.iid) }), 'info');
-  post(`/api/service/${encodeURIComponent(S.iid)}/restart`).catch(() => {});
-  const up = await waitRunning(S.iid);
-  toast(up ? t('tunnels.restarted', { name: displayName(S.iid) }) : t('tunnels.restartUnknown'), up ? 'success' : 'info');
+// Applique la config en vigueur : rechargement à chaud, redémarrage sinon.
+// Applies the current config: hot reload, restart otherwise.
+async function reloadFrpc() {
+  try {
+    const d = await post(`/api/service/${encodeURIComponent(S.iid)}/reload`);
+    if (!d.ok) { toast(d.msg || t('errors.generic'), 'error'); return; }
+    toast(d.msg, 'success');
+    await waitRunning(S.iid);
+  } catch (e) { toastError(e); }
 }
 
 function publicEndpoint(p) {
@@ -1205,7 +1212,7 @@ function importDialog() {
 
 // ── Enregistrement ─────────────────────────────────────────────────────────
 
-async function save(restart) {
+async function save() {
   try {
     // Config frpc : on relit la partie connexion au dernier moment
     const current = await api(configURL(S.iid)).catch(() => null);
@@ -1215,13 +1222,11 @@ async function save(restart) {
     if (!d.ok) { toast(d.msg || t('errors.generic'), 'error'); return; }
     S.baseText = content;
     S.snapshot = snapshotOf();
-    toast(d.applied ? t('common.applied') : (d.note || t('tunnels.saved')), d.note ? 'info' : 'success');
-
-    // Redémarrage seulement si le rechargement à chaud n'a pas pu s'appliquer
+    // Le panel choisit seul : rechargement à chaud, redémarrage automatique sinon
     // (la réponse peut ne jamais arriver si le panel passe par ce tunnel)
-    // Restart only when the live reload could not be applied (the reply may never
-    // arrive when the panel is reached through this tunnel)
-    if (restart && !d.applied) await restartFrpc();
+    // The panel chooses alone: hot reload, automatic restart otherwise (the reply
+    // may never arrive when the panel is reached through this tunnel)
+    toast(d.note || (d.applied ? t('common.applied') : t('tunnels.saved')), d.note ? 'info' : 'success');
   } catch (e) {
     toastError(e);
   }

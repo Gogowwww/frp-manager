@@ -115,6 +115,30 @@ func init() {
 			return
 		}
 		notePanelAction(iid)
+		// « Recharger » s'applique partout de la même façon : rechargement à chaud
+		// de frpc quand son API répond, redémarrage automatique sinon (frps,
+		// conteneur, API absente ou en échec, réglages de connexion).
+		// "Reload" applies everywhere the same way: frpc's hot reload when its API
+		// answers, an automatic restart otherwise (frps, container, missing or
+		// failing API, connection settings).
+		if action == "reload" {
+			if !instanceRunning(inst.ID) {
+				c.Fail(http.StatusConflict, c.M("Instance arrêtée : rien à recharger.", "Instance stopped: nothing to reload."))
+				return
+			}
+			applied, restarted, rmsg := c.Lang.reloadInstance(inst)
+			if !applied {
+				c.Fail(http.StatusBadGateway, rmsg)
+				return
+			}
+			invalidateCache(false)
+			msg := c.M("Rechargé sans redémarrage.", "Reloaded without a restart.")
+			if restarted {
+				msg = c.M("Configuration appliquée (redémarrage automatique).", "Configuration applied (automatic restart).")
+			}
+			c.JSON(J{"ok": true, "restarted": restarted, "msg": msg})
+			return
+		}
 		if inst.Source == "docker" {
 			if action != "start" && action != "stop" && action != "restart" {
 				c.Fail(http.StatusBadRequest, c.M(fmt.Sprintf("Action '%s' non supportée pour les containers Docker (start/stop/restart uniquement)", action),
@@ -136,21 +160,6 @@ func init() {
 		default:
 			c.Fail(http.StatusBadRequest, c.M("Action invalide", "Invalid action"))
 			return
-		}
-		// frpc sait relire sa config sans s'arrêter (API [webServer]) ; frps non.
-		// frpc can reread its config without stopping (the [webServer] API); frps cannot.
-		if action == "reload" && inst.Type == "frpc" && inst.Source != "docker" && inst.Config != "" {
-			if b, err := os.ReadFile(inst.Config); err == nil {
-				if ok, rmsg := frpcReload(string(b)); ok {
-					invalidateCache(false)
-					c.JSON(J{"ok": true, "msg": c.M("Rechargé sans redémarrage.", "Reloaded without a restart.")})
-					return
-				} else if rmsg != "" {
-					c.Fail(http.StatusBadGateway, c.M("Rechargement à chaud impossible ("+rmsg+") : redémarrage nécessaire.",
-						"Live reload failed ("+rmsg+"): restart needed."))
-					return
-				}
-			}
 		}
 		ok, msg := c.Lang.serviceAction(inst.Service, action)
 		invalidateCache(false)
@@ -292,12 +301,12 @@ func init() {
 	// Active, à la demande, le tableau de bord de frps (mot de passe tiré au
 	// hasard) : la page Clients y lit les clients connectés. Pour un conteneur,
 	// le bloc écoute sur son réseau Docker (le panel n'atteint pas son 127.0.0.1).
-	// Pris en compte au prochain redémarrage de frps, qui ne relit pas sa config
-	// à chaud.
+	// frps ne relit pas sa config à chaud : le panel le redémarre automatiquement
+	// pour l'appliquer.
 	// Turns on frps's dashboard on demand (random password): the Clients page
 	// reads connected clients from it. For a container, the block listens on its
-	// Docker network (the panel cannot reach its 127.0.0.1). Applies at the next
-	// frps restart, as it does not reread its config live.
+	// Docker network (the panel cannot reach its 127.0.0.1). frps does not reread
+	// its config live: the panel restarts it automatically to apply it.
 	route("POST /api/clients/dashboard/{iid}", "api_clients_dashboard", perm(P("config.write"), func(c *Ctx) {
 		detectFrp(false)
 		inst := getInstance(c.Param("iid"))
@@ -345,10 +354,16 @@ func init() {
 		} else {
 			done, msg, status = c.Lang.writeInstanceConfig(inst, content)
 		}
+		applied, restarted, note := false, false, ""
 		if done {
+			applied, restarted, note = c.Lang.applyConfig(inst, text, content)
 			invalidateCache(true)
 		}
-		c.JSON(J{"ok": done, "changed": done, "port": port, "addr": listen, "msg": msg}, status)
+		res := J{"ok": done, "changed": done, "port": port, "addr": listen, "msg": msg}
+		if done {
+			res["applied"], res["restarted"], res["note"] = applied, restarted, note
+		}
+		c.JSON(res, status)
 	}))
 
 	// Active, à la demande, l'API d'administration de frpc (127.0.0.1, mot de
@@ -371,7 +386,8 @@ func init() {
 			c.Fail(http.StatusInternalServerError, err.Error())
 			return
 		}
-		content, changed, err := c.Lang.enableFrpcAdmin(string(b), freeAdminPort(inst.Config))
+		before := string(b)
+		content, changed, err := c.Lang.enableFrpcAdmin(before, freeAdminPort(inst.Config))
 		if err != nil {
 			c.Fail(http.StatusBadRequest, c.M("Config illisible : ", "Unreadable config: ")+err.Error())
 			return
@@ -381,10 +397,12 @@ func init() {
 			return
 		}
 		done, msg, status := c.Lang.writeInstanceConfig(inst, content)
+		applied, restarted, note := false, false, ""
 		if done {
+			applied, restarted, note = c.Lang.applyConfig(inst, before, content)
 			invalidateCache(true)
 		}
-		c.JSON(J{"ok": done, "changed": done, "msg": msg}, status)
+		c.JSON(J{"ok": done, "changed": done, "applied": applied, "restarted": restarted, "note": note, "msg": msg}, status)
 	}))
 
 	route("POST /api/config/{iid}", "api_config_save", perm(P("config.write"), func(c *Ctx) {
@@ -414,14 +432,16 @@ func init() {
 			}
 		}
 		done, msg, status := c.Lang.writeInstanceConfig(inst, content)
-		applied, note := false, ""
+		applied, restarted, note := false, false, ""
 		if done {
-			applied, note = c.Lang.applyConfigLive(inst, before, content)
+			applied, restarted, note = c.Lang.applyConfig(inst, before, content)
+		}
+		if done {
 			invalidateCache(true) // serverAddr, fichier créé…
 			webhookEmitInstance("config.saved", [2]string{"Configuration de " + iid + " modifiée", "Configuration of " + iid + " changed"},
 				[2]string{"La configuration a été enregistrée depuis le panel.", "The configuration was saved from the panel."}, iid, iid)
 		}
-		c.JSON(J{"ok": done, "applied": applied, "note": note, "msg": msg}, status)
+		c.JSON(J{"ok": done, "applied": applied, "restarted": restarted, "note": note, "msg": msg}, status)
 	}))
 
 	route("GET /api/logs/{iid}", "api_logs", perm(P("logs.view"), func(c *Ctx) {

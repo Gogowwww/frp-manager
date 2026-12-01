@@ -66,7 +66,7 @@ frp est un binaire unique configuré par des fichiers TOML. Le piloter à la mai
 
 | Tâche | frp à la main | FRP Manager |
 |---|---|---|
-| Ajouter ou modifier un tunnel | éditer `frpc.toml`, redémarrer frpc | formulaire guidé, TOML vérifié avant l'enregistrement, enregistrer et redémarrer en un clic |
+| Ajouter ou modifier un tunnel | éditer `frpc.toml`, redémarrer frpc | formulaire guidé, TOML vérifié avant l'enregistrement, enregistrer et appliquer en un clic (rechargement à chaud quand frp le permet) |
 | Voir ce qui est exposé | lire les configurations | liste des ports avec leur chemin, par client |
 | Plusieurs instances frps/frpc | un service et un fichier par instance à suivre | détectées automatiquement, une carte chacune ; une nouvelle se crée depuis le tableau de bord, avec des ports libres |
 | Filtrer qui atteint les ports de frps | écrire des règles nftables ou iptables | règles par IP, réseau ou AS, testées avant application |

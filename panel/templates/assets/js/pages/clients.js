@@ -6,7 +6,7 @@ import { t } from '../i18n.js';
 import { api } from '../api.js';
 import { instanceIds, displayName, can } from '../store.js';
 import {
-  h, button, busy, select, badge, emptyState, pageHeader, card, callout, toast, toastError, confirmDialog,
+  h, button, busy, select, badge, emptyState, pageHeader, card, callout, toast, toastError,
 } from '../ui.js';
 
 const FRPS_KEY = 'frpm.clients.frps';
@@ -173,46 +173,25 @@ function dashboardButton() {
   return btn;
 }
 
-/** Ajoute le bloc [webServer] local à la config du frps, puis propose de le
- *  redémarrer (il ne relit pas sa configuration à chaud). */
+/** Ajoute le bloc [webServer] local à la config du frps et l'applique : frps ne
+ *  relit pas sa configuration à chaud, le panel le redémarre automatiquement. */
 async function enableDashboard(btn) {
-  // L'attente ne couvre que l'écriture : le bouton reprend son libellé avant
-  // la question du redémarrage, sinon il tourne pendant que l'utilisateur lit.
-  // Waiting covers the write only: the button gets its label back before the
-  // restart question, instead of spinning while the user reads.
-  let port = 0;
-  let host = '127.0.0.1';
+  let d = null;
   await busy(btn, async () => {
     try {
-      const d = await api(`/api/clients/dashboard/${encodeURIComponent(S.iid)}`, { method: 'POST' });
-      if (!d.ok) {
-        toast(d.msg || t('errors.generic'), 'error');
-        return;
-      }
-      if (!d.changed) {
-        toast(t('clients.enableAlready'), 'info');
-        return;
-      }
-      port = d.port || 0;
-      host = d.addr || host;
+      d = await api(`/api/clients/dashboard/${encodeURIComponent(S.iid)}`, { method: 'POST' });
+      if (!d.ok) toast(d.msg || t('errors.generic'), 'error');
+      else if (!d.changed) toast(t('clients.enableAlready'), 'info');
+      else toast(t('clients.enabled', { host: d.addr || '127.0.0.1', port: d.port || 0 }));
     } catch (e) {
+      d = null;
       toastError(e);
     }
   });
-  if (!port) return;
-
-  toast(t('clients.enabled', { host, port }));
-  const restart = await confirmDialog({
-    title: t('clients.restartTitle'), message: t('clients.restartText', { host, port }), confirmLabel: t('clients.restart'),
-  });
-  if (!restart) return;
-  try {
-    await api(`/api/service/${encodeURIComponent(S.iid)}/restart`, { method: 'POST' });
-    toast(t('clients.restarting'), 'info');
-    setTimeout(load, 4000);
-  } catch (e) {
-    toastError(e);
-  }
+  if (!d || !d.ok || !d.changed) return;
+  if (d.note) toast(d.note, 'info');
+  if (d.restarted) setTimeout(load, 4000);
+  else load();
 }
 
 function render() {

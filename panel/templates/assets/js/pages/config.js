@@ -4,7 +4,7 @@
 
 import { t, hasKey } from '../i18n.js';
 import { apiOk, post } from '../api.js';
-import { store, can, instanceIds, displayName, isDocker, waitRunning } from '../store.js';
+import { store, can, instanceIds, displayName, isDocker } from '../store.js';
 import {
   h, icon, button, toast, toastError, confirmDialog, field, input, select, secretInput, switchRow,
   callout, emptyState, card, saveBar,
@@ -206,8 +206,7 @@ export default {
     S.els.body.addEventListener('change', updateSaveBar);
     S.els.savebar = saveBar({
       onDiscard: () => { S.snapshot = ''; load(true); },
-      onSave: () => save(false),
-      onSaveRestart: () => save(true),
+      onSave: save,
     });
     if (!can('config.write')) {
       host.append(callout({ type: 'neutral', compact: true, iconName: 'eye', title: t('common.readOnly'), text: t('config.readOnly') }));
@@ -396,7 +395,7 @@ function sectionBlock(section, cfg) {
     h('div', { class: 'disclosure-body' }, h('div', { class: 'form-stack' }, buildFields(section, cfg))));
 }
 
-async function save(restart) {
+async function save() {
   const v = values();
   try {
     // En-tête du fichier dans la langue de l'interface
@@ -418,15 +417,7 @@ async function save(restart) {
     S.loaded = values();
     S.snapshot = JSON.stringify(S.loaded);
     updateSaveBar();
-    toast(d.applied ? t('common.applied') : (d.note || t('config.saved')), d.note ? 'info' : 'success');
-    // Rechargement à chaud réussi : rien à redémarrer, donc aucune coupure
-    // Live reload succeeded: nothing to restart, so no cut
-    if (restart && !d.applied) {
-      toast(t('tunnels.restarting', { name: displayName(S.iid) }), 'info');
-      post(`/api/service/${encodeURIComponent(S.iid)}/restart`).catch(() => {});
-      const up = await waitRunning(S.iid);
-      toast(up ? t('tunnels.restarted', { name: displayName(S.iid) }) : t('tunnels.restartUnknown'), up ? 'success' : 'info');
-    }
+    toast(d.note || (d.applied ? t('common.applied') : t('config.saved')), d.note ? 'info' : 'success');
   } catch (e) { toastError(e); }
 }
 

@@ -346,17 +346,14 @@ export function badge(text, variant = '', attrs = {}) {
   return h('span', { class: `badge ${variant ? `badge-${variant}` : ''}`.trim(), ...attrs }, text);
 }
 
-/** Barre « modifications non enregistrées », fixée en bas de l'écran. */
-export function saveBar({ onDiscard, onSave, onSaveRestart, restartLabel, saveLabel }) {
-  const saveBtn = button(saveLabel || t('common.save'), { variant: 'secondary', onClick: () => busy(saveBtn, onSave) });
-  const restartBtn = onSaveRestart
-    ? button(restartLabel || t('common.saveAndRestart'), { variant: 'primary', onClick: () => busy(restartBtn, onSaveRestart) })
-    : null;
-  if (!onSaveRestart) saveBtn.className = 'btn btn-primary';
+/** Barre « modifications non enregistrées », fixée en bas de l'écran. Le seul
+ *  bouton enregistre et applique : le panel choisit à chaud ou en redémarrant. */
+export function saveBar({ onDiscard, onSave, saveLabel }) {
+  const saveBtn = button(saveLabel || t('common.saveAndApply'), { variant: 'primary', onClick: () => busy(saveBtn, onSave) });
   const bar = h('div', { class: 'savebar', role: 'region', 'aria-label': t('common.unsaved'), hidden: true },
     h('div', { class: 'savebar-text' }, icon('alert'), t('common.unsaved')),
     button(t('common.discard'), { variant: 'ghost', onClick: onDiscard }),
-    saveBtn, restartBtn);
+    saveBtn);
   return bar;
 }
 
