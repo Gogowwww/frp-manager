@@ -172,7 +172,20 @@ jobs:
         run: |
           set -eu
           export DEBIAN_FRONTEND=noninteractive
-          apt-get update -qq
+          # L'archive de Canonical est parfois injoignable depuis les runners
+          # (timeouts) : on garde la source officielle, puis on bascule sur le
+          # miroir Azure, qui héberge les runners, si les index manquent.
+          # Canonical's archive is sometimes unreachable from the runners
+          # (timeouts): keep the official source, then switch to the Azure
+          # mirror, which hosts the runners, if the indexes are missing.
+          apt-get update -qq || true
+          if ! apt-cache show curl >/dev/null 2>&1; then
+            sed -i \
+              -e 's|http://archive.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|g' \
+              -e 's|http://security.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|g' \
+              /etc/apt/sources.list.d/ubuntu.sources
+            apt-get update -qq
+          fi
           apt-get install -y -qq curl ca-certificates iproute2 procps >/dev/null
           install -d -m 0755 /etc/apt/keyrings
           curl -fsSL "$APT_URL/repository.key" -o /etc/apt/keyrings/frp-manager.asc
