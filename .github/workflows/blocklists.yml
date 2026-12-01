@@ -5,12 +5,12 @@
 # « Mise à jour de la liste … » (préparées par le panel), les vérifie, ajoute
 # les listes acceptées au catalogue (branche « blocklists ») et ferme chaque
 # issue avec un commentaire. Le travail est fait par le programme Go
-# tools/blocklists de ce dépôt (mêmes règles que le panel).
+# blocklists du dépôt privé du site (mêmes règles que le panel).
 # Every 10 minutes, reads the open "New list …" / "List update …" issues
 # (prepared by the panel), checks them, adds the accepted lists to the catalog
 # ("blocklists" branch) and closes each issue with a comment. The work is done
-# by the Go program tools/blocklists of this repository (same rules as the
-# panel).
+# by the blocklists Go program of the site's private repository (same rules as
+# the panel).
 
 name: Listes communautaires
 
@@ -37,6 +37,19 @@ jobs:
           ref: blocklists
           path: catalog
           persist-credentials: false
+      # Le robot vit dans le dépôt privé du site (_tools) : rapporté au chemin
+      # tools/ du dépôt public, le temps du passage.
+      # The bot lives in the site's private repository (_tools): brought back to
+      # the public repository's tools/ path for this run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Gogowwww/frp-manager-site
+          token: ${{ secrets.SITE_TOKEN }}
+          path: tools-src
+          sparse-checkout: _tools
+          persist-credentials: false
+      - name: Outils internes
+        run: mv tools-src/_tools src/tools
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: "1.26" # dernier correctif 1.26.x / latest 1.26.x patch

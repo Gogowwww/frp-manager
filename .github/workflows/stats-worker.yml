@@ -1,5 +1,7 @@
-# GitHub Actions : Worker Cloudflare des statistiques anonymes (tools/stats-worker).
-# GitHub Actions: Cloudflare Worker for the anonymous statistics (tools/stats-worker).
+# GitHub Actions : Worker Cloudflare des statistiques anonymes (sources dans le
+# dépôt privé du site, _tools/stats-worker ; plus rien dans ce dépôt).
+# GitHub Actions: Cloudflare Worker for the anonymous statistics (sources in the
+# site's private repository, _tools/stats-worker; nothing left here).
 #
 # Tests (node --test) à chaque changement du Worker. Le déploiement se lance à la
 # main (Actions → « Worker des statistiques » → Run workflow) : il crée la base D1
@@ -24,9 +26,9 @@ name: Worker des statistiques
 on:
   push:
     branches: [main]
-    paths: ['tools/stats-worker/**', '.github/workflows/stats-worker.yml']
+    paths: ['.github/workflows/stats-worker.yml']
   pull_request:
-    paths: ['tools/stats-worker/**', '.github/workflows/stats-worker.yml']
+    paths: ['.github/workflows/stats-worker.yml']
   workflow_dispatch:
 
 permissions: {}
@@ -40,6 +42,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Le Worker vit dans le dépôt privé du site (_tools) : rapporté au chemin
+      # tools/ du dépôt public, le temps du run.
+      # The Worker lives in the site's private repository (_tools): brought back to
+      # the public repository's tools/ path for the run.
+      - name: Outils internes
+        env:
+          SITE_TOKEN: ${{ secrets.SITE_TOKEN }}
+        run: |
+          set -eu
+          git clone --depth 1 --filter=blob:none --sparse \
+            "https://x-access-token:$SITE_TOKEN@github.com/Gogowwww/frp-manager-site.git" "$RUNNER_TEMP/tools-src"
+          git -C "$RUNNER_TEMP/tools-src" sparse-checkout set _tools
+          mv "$RUNNER_TEMP/tools-src/_tools" tools
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -66,6 +81,16 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+      - name: Outils internes
+        working-directory: .
+        env:
+          SITE_TOKEN: ${{ secrets.SITE_TOKEN }}
+        run: |
+          set -eu
+          git clone --depth 1 --filter=blob:none --sparse \
+            "https://x-access-token:$SITE_TOKEN@github.com/Gogowwww/frp-manager-site.git" "$RUNNER_TEMP/tools-src"
+          git -C "$RUNNER_TEMP/tools-src" sparse-checkout set _tools
+          mv "$RUNNER_TEMP/tools-src/_tools" tools
       - name: Base D1
         run: |
           set -eu

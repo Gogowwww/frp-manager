@@ -104,6 +104,27 @@ jobs:
         with:
           go-version: "1.26" # dernier correctif 1.26.x / latest 1.26.x patch
           check-latest: true
+      # Les outils (robot des listes, notes de release) vivent dans le dépôt privé
+      # du site, hors du dépôt public : rapportés ici au même chemin, tools/, pour
+      # que les vérifications restent celles d'avant. Sur une PR venue d'un fork,
+      # les secrets manquent : les outils sont simplement laissés de côté.
+      # The tools (lists bot, release notes) live in the site's private repository,
+      # outside the public one: brought back here at the same path, tools/, so the
+      # checks stay the same. On a pull request from a fork the secrets are
+      # missing: the tools are simply left out.
+      - name: Outils internes
+        env:
+          SITE_TOKEN: ${{ secrets.SITE_TOKEN }}
+        run: |
+          set -eu
+          if [ -z "$SITE_TOKEN" ]; then
+            echo "SITE_TOKEN absent : outils internes non vérifiés"
+            exit 0
+          fi
+          git clone --depth 1 --filter=blob:none --sparse \
+            "https://x-access-token:$SITE_TOKEN@github.com/Gogowwww/frp-manager-site.git" "$RUNNER_TEMP/tools-src"
+          git -C "$RUNNER_TEMP/tools-src" sparse-checkout set _tools
+          mv "$RUNNER_TEMP/tools-src/_tools" tools
       - name: Vérifications
         run: |
           set -eu
@@ -111,7 +132,7 @@ jobs:
           git config --global user.email ci@frp-manager.invalid
           test -z "$(gofmt -l .)" || { echo "gofmt :"; gofmt -l .; exit 1; }
           go vet ./...
-          go test -count=1 ./tools/...
+          if [ -d tools ]; then go test -count=1 ./tools/...; fi
           go run golang.org/x/vuln/cmd/govulncheck@latest ./...
           bash -n panel/install.sh
           for f in packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm packaging/deb/build-deb.sh packaging/deb/publish-pages.sh; do

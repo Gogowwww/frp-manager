@@ -63,7 +63,7 @@ jobs:
           repository: Gogowwww/frp-manager-site
           token: ${{ secrets.SITE_TOKEN }}
           path: site-private
-          sparse-checkout: website/content/docs
+          sparse-checkout: website/content/docs _tools
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -76,6 +76,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Les outils (notes de release) vivent dans le dépôt privé du site (_tools),
+      # extraits avec les CHANGELOG : remis à leur ancien chemin, tools/.
+      # The tools (release notes) live in the site's private repository (_tools),
+      # extracted along with the CHANGELOGs: put back at their former path, tools/.
+      - name: Outils internes
+        run: mv site-private/_tools tools
 
       # Notes (titre, résumé, sections, en français, en anglais puis en chinois)
       # tirées des trois CHANGELOG (dépôt privé du site) : une section absente

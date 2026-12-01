@@ -40,6 +40,14 @@ secrets*
 __pycache__/
 *.py[cod]
 
+# ── Outils internes (hors dépôt public) ──────────────────────────────────────
+# Robot des listes communautaires, notes de release, Worker des statistiques :
+# ils vivent dans le dépôt privé du site (_tools/) et la CI les rapporte ici au
+# besoin.
+# Community lists bot, release notes, statistics Worker: they live in the private
+# website repository (_tools/) and CI brings them back when needed.
+/tools/
+
 # ── Agents de code / Coding agents ───────────────────────────────────────────
 # Consignes locales des agents, hors du dépôt public : docs/CONTRIBUTING.md
 # reste la référence.

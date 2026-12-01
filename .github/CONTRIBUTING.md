@@ -85,10 +85,10 @@ website is built from a private repository and deployed to Cloudflare Pages;
 - **Pre-release**: an annotated `vX.Y.Z` tag on main (after the
   dated section of both CHANGELOGs) runs `release.yml`: program, `:X.Y.Z`
   image, packages in the `testing` apt distribution, GitHub pre-release. Its
-  notes (French then English) come from both CHANGELOGs through
-  `tools/releasenotes`: the dated section starts with a one-sentence summary,
-  which becomes the title and introduction (`go run ./tools/releasenotes vX.Y.Z`
-  to proofread them before tagging).
+  notes (French then English) come from both CHANGELOGs through the `releasenotes`
+  tool, kept in the private website repository: the dated section starts with a
+  one-sentence summary, which becomes the title and introduction (run it from
+  that repository to proofread them before tagging).
 - **Final release**: `promote.yml` (Actions → "Promote", tag `vX.Y.Z`) makes
   the same pre-release final, without rebuilding it: what was tried is exactly
   what gets published (`:latest` image, `stable` apt distribution).
