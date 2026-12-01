@@ -25,6 +25,12 @@ import (
 
 type Cfg = map[string]any
 
+// removedServerProfilesKey : profils de serveur, fonctionnalité retirée ; la clé
+// peut encore contenir des jetons dans d'anciennes configurations.
+// removedServerProfilesKey: server profiles, a removed feature; the key may
+// still hold tokens in older configurations.
+const removedServerProfilesKey = "frpc_profiles"
+
 var (
 	mgrConfFile = func() string {
 		if p := os.Getenv("FRP_MANAGER_CONFIG"); p != "" {
@@ -112,6 +118,7 @@ func readConfigFile() (Cfg, error) {
 func loadManagerConfig() Cfg {
 	cfg := defaultManagerConfig()
 	if data, err := readConfigFile(); err == nil {
+		delete(data, removedServerProfilesKey)
 		for k, v := range data {
 			cfg[k] = v
 		}
@@ -192,6 +199,21 @@ func ensureManagerConfig() {
 		return
 	}
 	exists := err == nil
+	// Profils de serveur (fonctionnalité retirée) : la clé peut garder des
+	// jetons, elle est effacée des configurations existantes.
+	// Server profiles (removed feature): the key may still hold tokens, so it
+	// is erased from existing configurations.
+	if exists {
+		if _, ok := data[removedServerProfilesKey]; ok {
+			c := copyCfg(cfg())
+			delete(c, removedServerProfilesKey)
+			if err := saveManagerConfig(c); err != nil {
+				log.Printf("[WARN] %s", systemLang().M(fmt.Sprintf("Configuration non enregistrée : %v", err), fmt.Sprintf("Configuration not saved: %v", err)))
+			} else {
+				setCfg(c)
+			}
+		}
+	}
 	if exists && str(data, "secret_key", "") != "" {
 		if _, ok := data["bind_host"]; ok {
 			_ = os.Chmod(mgrConfFile, 0o600)

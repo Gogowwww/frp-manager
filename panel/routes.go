@@ -530,11 +530,11 @@ func init() {
 		safe := J{}
 		for k, v := range cfg() {
 			switch k {
-			// « frpc_profiles » : profils de serveur retirés de l'interface ; la
-			// clé reste masquée pour les installations qui en gardent encore.
-			// "frpc_profiles": server profiles removed from the interface; the
-			// key stays hidden for installations that still hold it.
-			case "password_hash", "secret_key", "webhooks", "users", "oidc", "firewall", ownerPasskeysKey, "sessions", "frpc_profiles":
+			// Profils de serveur retirés de l'interface : la clé reste masquée
+			// tant qu'une configuration en garde encore (fichier non réécrit).
+			// Server profiles removed from the interface: the key stays hidden
+			// while a configuration still holds it (file not rewritten).
+			case "password_hash", "secret_key", "webhooks", "users", "oidc", "firewall", ownerPasskeysKey, "sessions", removedServerProfilesKey:
 			default:
 				safe[k] = v
 			}

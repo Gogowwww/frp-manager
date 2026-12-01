@@ -373,3 +373,30 @@ func TestExistingConfigIsKept(t *testing.T) {
 		t.Fatalf("config : %v", c)
 	}
 }
+
+// La clé des profils de serveur (fonctionnalité retirée) peut contenir des
+// jetons : elle disparaît du fichier au démarrage, sans toucher au reste.
+func TestRemovedServerProfilesAreErased(t *testing.T) {
+	e := setup(t)
+	os.WriteFile(mgrConfFile, []byte(`{"bind_host": "127.0.0.1", "bind_port": 8766, "secret_key": "k", `+
+		`"frpc_profiles": {"vps": {"token": "jeton-secret"}}, "cle_inconnue": [1, 2]}`), 0o600)
+	setCfg(loadManagerConfig())
+	if _, ok := cfg()[removedServerProfilesKey]; ok {
+		t.Fatal("clé encore en mémoire après chargement")
+	}
+	ensureManagerConfig()
+	c := e.savedConfig()
+	if _, ok := c[removedServerProfilesKey]; ok {
+		t.Fatalf("clé encore enregistrée : %v", c)
+	}
+	if c["cle_inconnue"] == nil || c["bind_port"] != float64(8766) {
+		t.Fatalf("autres clés perdues : %v", c)
+	}
+	raw, err := os.ReadFile(mgrConfFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "jeton-secret") {
+		t.Fatal("jeton de profil encore présent dans le fichier")
+	}
+}
