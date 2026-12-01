@@ -51,11 +51,7 @@ jobs:
         run: |
           set -eu
           VERSION="dev-$(git rev-parse --short=7 HEAD)"
-          # --no-cache-filter frp : la version de frp est résolue à la
-          # construction, le cache garderait sinon la précédente.
-          # --no-cache-filter frp: frp's version is resolved at build time, the
-          # cache would otherwise keep the previous one.
-          docker buildx build --platform "$PLATFORMS" --pull --no-cache-filter frp \
+          docker buildx build --platform "$PLATFORMS" --pull \
             --build-arg PANEL_VERSION="$VERSION" \
             --annotation "index:org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
             --annotation "index:org.opencontainers.image.description=Web panel to manage frp (frps and frpc): ports, firewall, logs, updates" \
