@@ -47,16 +47,26 @@ RUN GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o /out/frp-m
 FROM scratch AS binaries
 COPY --from=all-binaries /out/ /
 
-# frps et frpc embarqués (mode autonome) : archive officielle de fatedier/frp pour
-# l'architecture de l'image, vérifiée avec la somme SHA-256 publiée avec la
-# release. --build-arg FRP_VERSION=… choisit une autre version de frp.
-# Embedded frps and frpc (standalone mode): official fatedier/frp archive for
-# the image's architecture, checked against the SHA-256 published with the
-# release. --build-arg FRP_VERSION=… picks another frp version.
+# frps et frpc embarqués (mode autonome) : archive officielle de fatedier/frp,
+# dans sa dernière version stable au moment de la construction, vérifiée avec la
+# somme SHA-256 publiée avec la release. --build-arg FRP_VERSION=0.72.0 fige
+# une version précise au lieu de suivre la dernière.
+# Embedded frps and frpc (standalone mode): official fatedier/frp archive at its
+# latest stable version when the image is built, checked against the SHA-256
+# published with the release. --build-arg FRP_VERSION=0.72.0 pins an exact
+# version instead of following the latest one. release.yml and dev.yml bypass
+# the cache of this stage (--no-cache-filter frp), otherwise Docker would keep
+# the version resolved by an earlier build.
 FROM --platform=$BUILDPLATFORM alpine:3.22 AS frp
-ARG FRP_VERSION=0.71.1
+ARG FRP_VERSION=latest
 ARG TARGETARCH
 RUN set -eu; \
+    if [ "$FRP_VERSION" = "latest" ]; then \
+      FRP_VERSION=$(wget -qO- https://api.github.com/repos/fatedier/frp/releases/latest \
+        | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v\([^"]*\)".*/\1/p' | head -n1); \
+      [ -n "$FRP_VERSION" ] || { echo "version frp introuvable (API GitHub) / frp version not found (GitHub API)" >&2; exit 1; }; \
+    fi; \
+    echo "frp ${FRP_VERSION}"; \
     case "$TARGETARCH" in \
       amd64|arm64) arch="$TARGETARCH" ;; \
       arm) arch=arm ;; \

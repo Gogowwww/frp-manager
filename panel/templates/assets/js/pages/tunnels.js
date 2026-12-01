@@ -4,7 +4,7 @@
 
 import { t } from '../i18n.js';
 import { api, apiOk, post } from '../api.js';
-import { can, frpcIds, displayName, waitRunning } from '../store.js';
+import { can, frpcIds, usedFrpcIds, displayName, waitRunning } from '../store.js';
 import {
   h, icon, button, toast, toastError, openDialog, confirmDialog,
   field, setFieldError, input, select, secretInput, switchRow, segmented, emptyState,
@@ -741,6 +741,13 @@ function proxyRow(p) {
 
   const state = stateOf(p, 'proxies');
   const open = () => editProxy(p);
+  // Une plage est écrite comme modèle frp : le déplacement d'un bloc ne peut
+  // pas l'extraire sans casser la boucle. Les autres lignes (dont TCP + UDP)
+  // ont des blocs littéraux, déplaçables tels quels.
+  // A range is written as an frp template: moving one block cannot extract it
+  // without breaking the loop. Other rows (TCP + UDP included) have literal
+  // blocks and can be moved as they are.
+  const canMove = can('config.write') && can('instances.control') && !isRanged(p) && moveTargets().length > 0;
   // TCP + UDP : un badge par protocole, les noms réels des tunnels en infobulle
   // TCP + UDP: one badge per protocol, the real tunnel names in the tooltip
   const halves = splitPair(p);
@@ -755,6 +762,10 @@ function proxyRow(p) {
     hasSecret(p.type) || (serverPicked(p) && !live?.remote_addr) || (hasDomains(p.type) && !p.domains), publicCopyValue(p)),
   h('div', { class: 'row-flags' }, flags),
   h('div', { class: 'row-actions' },
+    canMove && button('', {
+      variant: 'ghost', size: 'sm', iconName: 'move', title: t('tunnels.move.action'),
+      onClick: (e) => { e.stopPropagation(); moveProxyDialog(p); },
+    }),
     can('config.write') && button('', {
       variant: 'ghost', size: 'sm', iconName: p.paused ? 'play' : 'pause',
       title: p.paused ? t('tunnels.resume') : t('tunnels.pause'),
@@ -791,6 +802,139 @@ function renderVisitors() {
 function toggleProxyPaused(p) {
   S.proxies = S.proxies.map((x) => (x.uid === p.uid ? { ...x, paused: !x.paused } : x));
   render();
+}
+
+// ── Déplacement vers une autre instance frpc ───────────────────────────────
+
+/** Instances frpc utilisables comme cible : configurées, hors source. */
+// Usable target frpc instances: configured, excluding the source.
+function moveTargets() {
+  return usedFrpcIds().filter((id) => id !== S.iid);
+}
+
+/** Liste de contrôle du plan : ce que la cible doit avoir avant de confirmer. */
+// Plan checklist: what the target needs before confirming.
+function movePlanNodes(d) {
+  const server = joinHostPort(d.server.addr, d.server.port);
+  const nodes = [callout({
+    type: 'neutral', compact: true, iconName: 'server',
+    text: t('tunnels.move.targetServer', { server }),
+  })];
+  nodes.push(d.same_server
+    ? callout({ type: 'neutral', compact: true, text: t('tunnels.move.sameServer') })
+    : callout({ type: 'warn', compact: true, text: t('tunnels.move.otherServer', { server }) }));
+
+  // Ports publics fixes : le pare-feu de l'autre frps doit les laisser passer.
+  // Fixed public ports: the other frps firewall must let them through.
+  const ports = [];
+  for (const b of d.blocks || []) {
+    if ((b.type === 'tcp' || b.type === 'udp') && /^\d+$/.test(b.remote_port)) {
+      ports.push(`${b.remote_port}/${b.type.toUpperCase()}`);
+    }
+  }
+  if (ports.length && !d.same_server) {
+    nodes.push(callout({ type: 'warn', compact: true,
+      text: t('tunnels.move.firewall', { ports: [...new Set(ports)].join(', '), server }) }));
+  }
+
+  const http = (d.blocks || []).filter((b) => b.type === 'http' || b.type === 'https');
+  if (http.length && !d.same_server) {
+    const domains = [...new Set(http.map((b) => b.domains).filter(Boolean))].join(', ');
+    nodes.push(callout({ type: 'warn', compact: true,
+      text: domains ? t('tunnels.move.dns', { domains, server }) : t('tunnels.move.http', { server }) }));
+  }
+  if (d.visitors?.length) {
+    nodes.push(callout({ type: 'warn', compact: true,
+      text: t('tunnels.move.visitors', { names: d.visitors.join(', ') }) }));
+  }
+  if ((d.blocks || []).some((b) => b.paused)) {
+    nodes.push(callout({ type: 'neutral', compact: true, text: t('tunnels.move.paused') }));
+  }
+  if (d.source_running || d.target_running) {
+    nodes.push(callout({ type: 'neutral', compact: true, text: t('tunnels.move.restart') }));
+  }
+  return nodes;
+}
+
+/** Dialogue : cible, contrôle côté serveur, puis fermeture avec l'identifiant. */
+// Dialog: target, server-side check, then close with the identifier.
+async function moveProxyDialog(p) {
+  if (isDirty()) {
+    toast(t('tunnels.move.dirty'), 'error');
+    return;
+  }
+  const targets = moveTargets();
+  if (!targets.length) {
+    toast(t('tunnels.move.noTarget'), 'error');
+    return;
+  }
+  let chosen = targets[0];
+  const target = await openDialog({
+    title: t('tunnels.move.title', { name: p.name || t('tunnels.unnamed') }),
+    description: t('tunnels.move.description', { source: displayName(S.iid) }),
+    size: 'lg',
+    build: ({ close }) => {
+      const status = h('div', { 'aria-live': 'polite' });
+      const moveBtn = button(t('tunnels.move.confirm'), {
+        variant: 'primary', iconName: 'move', onClick: () => close(chosen), disabled: true,
+      });
+      let seq = 0;
+      const refresh = async () => {
+        const mine = ++seq;
+        moveBtn.disabled = true;
+        status.replaceChildren(h('p', { class: 'muted' }, t('tunnels.move.checking')));
+        try {
+          const d = await post(`/api/instance/${encodeURIComponent(S.iid)}/proxies/move`, {
+            to: chosen, names: frpcNames(p), dry_run: true,
+          });
+          if (mine !== seq) return;
+          if (!d.ok) throw new Error(d.msg || t('errors.generic'));
+          status.replaceChildren(...movePlanNodes(d));
+          moveBtn.disabled = false;
+        } catch (e) {
+          if (mine !== seq) return;
+          status.replaceChildren(callout({
+            type: 'danger', title: t('tunnels.move.blockedTitle'),
+            text: e.message || t('errors.generic'),
+          }));
+        }
+      };
+      const targetSelect = select(targets.map((id) => ({ value: id, label: displayName(id) })), chosen, {
+        class: 'select', 'aria-label': t('tunnels.move.target'),
+      });
+      targetSelect.addEventListener('change', () => { chosen = targetSelect.value; refresh(); });
+      refresh();
+      return {
+        body: [
+          field({ label: t('tunnels.move.target'), hint: t('tunnels.move.targetHint'), control: targetSelect }),
+          h('div', { class: 'field-label' }, t('tunnels.move.checklist')),
+          status,
+        ],
+        foot: [
+          button(t('common.cancel'), { onClick: () => close(undefined) }),
+          moveBtn,
+        ],
+      };
+    },
+  }).result;
+  if (!target) return;
+  await moveProxy(p, target);
+}
+
+async function moveProxy(p, to) {
+  try {
+    const d = await post(`/api/instance/${encodeURIComponent(S.iid)}/proxies/move`, {
+      to, names: frpcNames(p),
+    });
+    if (!d.ok) throw new Error(d.msg || t('errors.generic'));
+    if (d.warning) toast(d.warning, 'info', 6000);
+    else toast(t('tunnels.move.done', { name: p.name || t('tunnels.unnamed'), target: displayName(to) }), 'success');
+    S.snapshot = '';
+    await load();
+    await loadProfiles();
+  } catch (e) {
+    toastError(e);
+  }
 }
 
 async function removeProxy(p) {
