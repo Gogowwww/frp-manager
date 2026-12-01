@@ -1,19 +1,22 @@
-# GitHub Actions : contrôle de fraîcheur des captures du README.
+# GitHub Actions : contrôle des captures du README.
 #
-# Chaque capture (.github/img/*.png) doit avoir été modifiée au moins une fois
-# depuis le commit de la dernière release : sinon elle montre une interface
-# antérieure. Le contrôle échoue et liste les images à refaire.
+# Deux vérifications :
+# - fraîcheur : chaque capture doit avoir été modifiée depuis le commit de la
+#   dernière release, sinon elle montre une interface antérieure ;
+# - références : les 15 captures (5 pages × 3 langues) doivent exister et être
+#   référencées dans le README de leur langue.
 #
-# Déclencheurs : chaque modification des captures ou du script, chaque release
-# définitive, et une passe hebdomadaire (une release peut être publiée sans
-# nouveau commit sur main).
+# Déclencheurs : chaque modification des captures, des README, des scripts ou
+# du workflow, chaque release définitive, et une passe hebdomadaire.
 #
-# Check that every README screenshot was modified since the latest release:
-# otherwise it shows an older interface. The check fails and lists the images
-# to regenerate.
+# Two checks:
+# - freshness: every screenshot must have been modified since the latest
+#   release, otherwise it shows an older interface;
+# - references: the 15 screenshots (5 pages × 3 languages) must exist and be
+#   referenced in the README of their language.
 #
-# Triggers: changes to the screenshots or the script, every final release, and
-# a weekly run (a release can be published without a new commit on main).
+# Triggers: changes to the screenshots, READMEs, scripts or workflow, every
+# final release, and a weekly run.
 
 name: Captures README
 
@@ -25,19 +28,23 @@ on:
     types: [released]
   push:
     paths:
+      - 'README*.md'
       - '.github/img/**'
       - '.github/scripts/check-readme-shots.cjs'
+      - '.github/scripts/check-readme-shot-references.cjs'
       - '.github/workflows/readme-shots.yml'
   pull_request:
     paths:
+      - 'README*.md'
       - '.github/img/**'
       - '.github/scripts/check-readme-shots.cjs'
+      - '.github/scripts/check-readme-shot-references.cjs'
       - '.github/workflows/readme-shots.yml'
 
 permissions: {}
 
 jobs:
-  fraicheur:
+  controles:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -53,3 +60,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/check-readme-shots.cjs
+      - name: Vérifier les références des captures
+        run: node .github/scripts/check-readme-shot-references.cjs
