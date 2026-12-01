@@ -33,12 +33,24 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # Relance manuelle d'un tag dont la publication a échoué (le tag n'est pas
+  # déplacé) : Actions → « Release » → Run workflow.
+  # Manual re-run of a tag whose publication failed (the tag is not moved):
+  # Actions → "Release" → Run workflow.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag à publier (ex. v1.6.1)"
+        required: true
 
 permissions: {}
 
 env:
   IMAGE: ghcr.io/gogowwww/frp-manager
   PLATFORMS: linux/amd64,linux/arm64,linux/arm/v7
+  # Le tag poussé, ou celui saisi pour une relance manuelle.
+  # The pushed tag, or the one entered for a manual re-run.
+  TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
 jobs:
   release:
@@ -52,6 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.TAG }}
           persist-credentials: false
       # Les CHANGELOG vivent dans le dépôt privé du site (website/content/docs) :
       # extraction limitée à ce dossier, avec le secret SITE_TOKEN (lecture).
@@ -63,7 +76,13 @@ jobs:
           repository: Gogowwww/frp-manager-site
           token: ${{ secrets.SITE_TOKEN }}
           path: site-private
-          sparse-checkout: website/content/docs _tools
+          # Un motif par ligne : « docs _tools » sur une ligne ne serait qu'un
+          # seul chemin, et _tools manquerait au checkout.
+          # One pattern per line: "docs _tools" on one line is a single path,
+          # and _tools would be missing from the checkout.
+          sparse-checkout: |
+            website/content/docs
+            _tools
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -94,7 +113,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          TAG="${{ github.ref_name }}"
           echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
             || { echo "Tag invalide : $TAG (attendu vX.Y.Z)"; exit 1; }
           if gh release view "$TAG" >/dev/null 2>&1; then
