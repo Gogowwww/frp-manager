@@ -55,6 +55,10 @@ unzip frp-manager.zip && cd frp-manager && sudo bash install.sh
 | **实时日志** | **设置** |
 | ![实时日志](.github/img/logs-zh.png) | ![设置](.github/img/settings-zh.png) |
 
+截图会与最新版本进行核对：如果某张截图早于最新版本，CI 会失败
+（`.github/workflows/readme-shots.yml`）。维护者可在本地运行检查：
+`node .github/scripts/check-readme-shots.cjs`。
+
 ## 为什么选择这个面板
 
 frp 是通过 TOML 文件配置的单个二进制文件。手动运行没有问题，但日常管理仍然是手工操作：每新增一个端口都要通过 SSH 编辑文件、重启对应的服务、检查端口是否已被占用、找到正确的日志。FRP Manager 保留这种模式，并在其上增加一层管理界面：

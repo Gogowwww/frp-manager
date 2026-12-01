@@ -56,6 +56,10 @@ Not ready to install? The [live demo](https://frp-manager.org/demo/) runs the re
 | **Live logs** | **Settings** |
 | ![Live logs](.github/img/logs-en.png) | ![Settings](.github/img/settings-en.png) |
 
+The screenshots are checked against the latest release: CI fails when one is
+older than the release (`.github/workflows/readme-shots.yml`). Maintainers can
+run the check locally with `node .github/scripts/check-readme-shots.cjs`.
+
 ## Why this panel
 
 frp is a single binary configured by TOML files. Running it by hand works well, but day-to-day management stays manual: editing a file over SSH for every new port, restarting the right unit, checking which port is already taken, finding the right log. FRP Manager keeps that model and adds a layer on top of it:

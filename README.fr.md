@@ -56,6 +56,10 @@ Pas encore prêt à installer ? La [démo en ligne](https://frp-manager.org/demo
 | **Journaux en direct** | **Réglages** |
 | ![Journaux en direct](.github/img/logs-fr.png) | ![Réglages](.github/img/settings-fr.png) |
 
+Les captures sont vérifiées par rapport à la dernière release : la CI échoue
+si l'une est antérieure (`.github/workflows/readme-shots.yml`). Pour lancer le
+contrôle localement : `node .github/scripts/check-readme-shots.cjs`.
+
 ## Pourquoi ce panel
 
 frp est un binaire unique configuré par des fichiers TOML. Le piloter à la main fonctionne bien, mais la gestion au quotidien reste manuelle : éditer un fichier en SSH pour chaque nouveau port, redémarrer le bon service, vérifier quel port est déjà pris, retrouver le bon journal. FRP Manager garde ce modèle et ajoute une couche par-dessus :
