@@ -86,6 +86,9 @@ function frpCard() {
   const checkBtn = button(t('updates.check'), { iconName: 'refresh', onClick: () => busy(checkBtn, () => check(true)) });
   const installBtn = button(t('updates.install'), { variant: 'primary', iconName: 'download', onClick: install });
   installBtn.hidden = true;
+  // Lien cité par la démo du site : elle le remplace par un texte sans lien.
+  // Link cited by the site demo: the demo replaces it with plain text.
+  const releases = h('a', { href: 'https://github.com/fatedier/frp/releases', target: '_blank', rel: 'noopener' }, 'github.com/fatedier/frp/releases');
 
   /** fresh : redemander à GitHub (bouton « Vérifier »), sinon réponse gardée 10 min. */
   async function check(fresh = false) {
@@ -133,7 +136,8 @@ function frpCard() {
   later(check, 0);
   return card({
     title: t('updates.frpTitle'), description: t('updates.frpDesc'), cls: 'update-card',
-    body: h('div', { class: 'form-stack' }, cells.el, logWrap),
+    body: h('div', { class: 'form-stack' }, cells.el,
+      h('p', { class: 'field-hint' }, t('updates.frpReleases'), ' ', releases), logWrap),
     foot: [checkBtn, installBtn],
   });
 }

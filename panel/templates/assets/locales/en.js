@@ -763,6 +763,7 @@ export default {
     installFailed: 'Installation failed, check the log.',
     frpTitle: 'frp',
     frpDesc: 'The frps and frpc programs on this machine.',
+    frpReleases: 'Download frp:',
     dockerTitle: 'frp is managed by your containers',
     dockerText: 'In Docker mode, update frp by changing the version of the fatedier/frps and fatedier/frpc images.',
     standaloneTitle: 'Standalone mode',

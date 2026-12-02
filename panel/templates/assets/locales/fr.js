@@ -764,6 +764,7 @@ export default {
     installFailed: 'L’installation a échoué, consultez le journal.',
     frpTitle: 'frp',
     frpDesc: 'Les programmes frps et frpc de cette machine.',
+    frpReleases: 'Télécharger frp :',
     dockerTitle: 'frp est géré par vos conteneurs',
     dockerText: 'En mode Docker, mettez frp à jour en changeant la version des images fatedier/frps et fatedier/frpc.',
     standaloneTitle: 'Mode autonome',

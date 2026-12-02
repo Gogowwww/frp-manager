@@ -760,6 +760,7 @@ export default {
     installFailed: '安装失败，请查看日志。',
     frpTitle: 'frp',
     frpDesc: '本机上的 frps 和 frpc 程序。',
+    frpReleases: '下载 frp：',
     dockerTitle: 'frp 由你的容器管理',
     dockerText: '在 Docker 模式下，请通过更改 fatedier/frps 和 fatedier/frpc 镜像的版本来更新 frp。',
     standaloneTitle: '独立模式',
