@@ -634,7 +634,6 @@ export default {
     dockerText: '此容器从挂载到 /etc/frp/ 的文件读取配置。请编辑该文件，然后重启容器。frpc 的端口仍可在此编辑。',
     loadError: '无法读取配置',
     missingFile: '文件 {path} 尚不存在。以下为默认值；保存时将创建该文件。',
-    tunnelsElsewhere: '端口在“端口”页面管理。保存此页面时会保留它们。',
     advanced: '高级设置',
     advancedDesc: '默认值适用于大多数环境。',
     saved: '配置已保存',

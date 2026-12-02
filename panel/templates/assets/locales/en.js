@@ -634,7 +634,6 @@ export default {
     dockerText: 'This container reads its configuration from the file mounted in /etc/frp/. Edit that file, then restart the container. An frpc’s ports can still be edited here.',
     loadError: 'Could not read the configuration',
     missingFile: 'The file {path} does not exist yet. The values below are the defaults; it will be created when you save.',
-    tunnelsElsewhere: 'Ports are managed on the Ports page. They are kept when you save this page.',
     advanced: 'Advanced settings',
     advancedDesc: 'The defaults fit most setups.',
     saved: 'Configuration saved',

@@ -635,7 +635,6 @@ export default {
     dockerText: 'Ce conteneur lit sa configuration dans le fichier monté dans /etc/frp/. Modifiez ce fichier puis redémarrez le conteneur. Les ports d’un frpc restent modifiables ici.',
     loadError: 'Impossible de lire la configuration',
     missingFile: 'Le fichier {path} n’existe pas encore. Les valeurs ci-dessous sont celles par défaut ; il sera créé à l’enregistrement.',
-    tunnelsElsewhere: 'Les ports se gèrent dans la page Ports. Ils sont conservés quand vous enregistrez cette page.',
     advanced: 'Réglages avancés',
     advancedDesc: 'Les valeurs par défaut conviennent dans la plupart des cas.',
     saved: 'Configuration enregistrée',

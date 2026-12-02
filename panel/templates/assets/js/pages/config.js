@@ -298,12 +298,6 @@ async function load(discarded = false) {
 
   const top = [];
   if (!data.exists) top.push(callout({ type: 'info', text: t('config.missingFile', { path: inst.config_path || inst.config || '' }) }));
-  if (S.type === 'frpc') {
-    top.push(callout({
-      type: 'neutral', iconName: 'tunnels', text: t('config.tunnelsElsewhere'),
-      actions: [button(t('nav.tunnels'), { size: 'sm', onClick: () => navigate('ports', { iid: S.iid }) })],
-    }));
-  }
 
   const sections = SCHEMA[S.type];
   const basic = sections.filter((s) => !s.advanced).map((s) => sectionCard(s, cfg));
