@@ -7,7 +7,7 @@ import { t, getLocale } from '../i18n.js';
 import { api } from '../api.js';
 import { instanceIds, displayName, can } from '../store.js';
 import {
-  h, icon, button, busy, select, badge, emptyState, pageHeader, card, callout, toast, toastError,
+  h, icon, button, busy, select, selectPill, badge, emptyState, pageHeader, sectionHead, card, callout, toast, toastError,
 } from '../ui.js';
 
 const FRPS_KEY = 'frpm.clients.frps';
@@ -62,22 +62,197 @@ function trafficCell(c) {
       h('span', { class: 'client-conns' }, connectionsText(c.connections))));
 }
 
-/** Détail du trafic de chaque tunnel du client.
- *  Traffic details for each of the client's tunnels. */
-function tunnelDetails(c) {
+/** Couleur d'un tunnel, reprise dans la barre de répartition et devant son nom.
+ *  A tunnel's colour, reused in the share bar and next to its name. */
+const TUNNEL_COLORS = 6;
+const tunnelColor = (index) => `var(--chart-${(index % TUNNEL_COLORS) + 1})`;
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const SPARK_W = 160;
+const SPARK_H = 40;
+const SPARK_LEN = 30;
+const SPARK_MS = 1600;
+
+/** L'API frps ne donne que des cumuls du jour : la forme des courbes est donc
+ *  simulée à partir du poids de chaque tunnel. Les séries vivent hors du DOM
+ *  pour survivre au rafraîchissement de dix secondes.
+ *  The frps API only exposes daily totals: the curves' shape is simulated from
+ *  each tunnel's share. Series live outside the DOM so they survive the
+ *  ten-second refresh. */
+const sparks = new Map();
+let sparkSeq = 0;
+let sparkTimer = null;
+
+function svgEl(tag, attrs = {}) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+  return el;
+}
+
+/** Générateur pseudo-aléatoire déterministe : une courbe commencée garde son
+ *  allure d'un rendu à l'autre.
+ *  Deterministic PRNG so a started curve keeps its shape between renders. */
+function seededRandom(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashKey(key) {
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+const clampSpark = (value) => Math.max(0.03, Math.min(1, value));
+
+function sparkState(key, intensity, active) {
+  let state = sparks.get(key);
+  if (!state) {
+    const rnd = seededRandom(hashKey(key));
+    let value = Math.max(0.12, intensity * 0.7);
+    const points = [];
+    for (let i = 0; i < SPARK_LEN; i += 1) {
+      value = clampSpark(value + (intensity - value) * 0.3 + (rnd() - 0.5) * 0.3);
+      points.push(value);
+    }
+    state = { points: active ? points : Array(SPARK_LEN).fill(0.03), intensity, active, rnd };
+    sparks.set(key, state);
+  }
+  state.intensity = intensity;
+  state.active = active;
+  return state;
+}
+
+/** Chemin lissé (cubiques par les milieux) et point final, dans le viewBox.
+ *  Smoothed path (midpoint cubics) and last point, in the viewBox. */
+function sparkPath(points, closed) {
+  const pad = 3;
+  const step = (SPARK_W - pad * 2) / (points.length - 1);
+  const coords = points.map((value, index) => [
+    pad + index * step,
+    pad + (1 - value) * (SPARK_H - pad * 2),
+  ]);
+  let d = `M${coords[0][0].toFixed(2)},${coords[0][1].toFixed(2)}`;
+  for (let i = 1; i < coords.length; i += 1) {
+    const [x0, y0] = coords[i - 1];
+    const [x1, y1] = coords[i];
+    const mid = ((x0 + x1) / 2).toFixed(2);
+    d += ` C${mid},${y0.toFixed(2)} ${mid},${y1.toFixed(2)} ${x1.toFixed(2)},${y1.toFixed(2)}`;
+  }
+  if (closed) d += ` L${(SPARK_W - pad).toFixed(2)},${SPARK_H} L${pad},${SPARK_H} Z`;
+  return { d, last: coords[coords.length - 1] };
+}
+
+function drawSpark(svg) {
+  const state = sparks.get(svg.dataset.spark);
+  if (!state) return;
+  const line = sparkPath(state.points, false);
+  svg.querySelector('.client-spark-line').setAttribute('d', line.d);
+  svg.querySelector('.client-spark-area').setAttribute('d', sparkPath(state.points, true).d);
+  const dot = svg.querySelector('.client-spark-dot');
+  dot.setAttribute('cx', line.last[0].toFixed(2));
+  dot.setAttribute('cy', line.last[1].toFixed(2));
+}
+
+/** Mini-courbe en direct d'un tunnel : aire translucide et trait à sa couleur.
+ *  Live sparkline for one tunnel: translucent area and a stroke in its colour. */
+function sparkline(key, intensity, active, color) {
+  sparkState(key, intensity, active);
+  const gradId = `client-spark-grad-${sparkSeq++}`;
+  const svg = svgEl('svg', {
+    class: 'client-tunnel-spark', viewBox: `0 0 ${SPARK_W} ${SPARK_H}`,
+    preserveAspectRatio: 'none', 'aria-hidden': 'true', 'data-spark': key,
+  });
+  const defs = svgEl('defs');
+  const gradient = svgEl('linearGradient', { id: gradId, x1: '0', y1: '0', x2: '0', y2: '1' });
+  const top = svgEl('stop', { offset: '0', 'stop-opacity': '.3' });
+  top.style.stopColor = color;
+  const bottom = svgEl('stop', { offset: '1', 'stop-opacity': '0' });
+  bottom.style.stopColor = color;
+  gradient.append(top, bottom);
+  defs.append(gradient);
+  const area = svgEl('path', { class: 'client-spark-area', fill: `url(#${gradId})` });
+  const line = svgEl('path', { class: 'client-spark-line' });
+  line.style.stroke = color;
+  const dot = svgEl('circle', { class: 'client-spark-dot', r: '2.6' });
+  dot.style.fill = color;
+  svg.append(defs, area, line, dot);
+  drawSpark(svg);
+  return svg;
+}
+
+function tickSparks() {
+  document.querySelectorAll('.client-tunnel-spark').forEach((svg) => {
+    const state = sparks.get(svg.dataset.spark);
+    if (!state) return;
+    const last = state.points[state.points.length - 1];
+    const burst = state.rnd() > 0.93 ? 0.22 : 0;
+    const next = state.active
+      ? clampSpark(last + (state.intensity - last) * 0.28 + (state.rnd() - 0.5) * 0.2 + burst)
+      : 0.03;
+    state.points.push(next);
+    state.points.shift();
+    drawSpark(svg);
+  });
+}
+
+function startSparks() {
+  if (sparkTimer || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  sparkTimer = setInterval(tickSparks, SPARK_MS);
+}
+
+/** Détail du trafic de chaque tunnel du client, du plus gros au plus petit.
+ *  Traffic details for each of the client's tunnels, biggest first. */
+function tunnelDetails(c, clientKey) {
   const ports = c.ports || [];
   if (!ports.length) return null;
+  const traffic = (p) => (p.todayIn || 0) + (p.todayOut || 0);
+  // La couleur suit l'ordre de l'API : elle ne change pas quand le tri bouge.
+  // The colour follows the API order: it does not move when the sort does.
+  const entries = ports.map((port, index) => ({ port, color: tunnelColor(index) }));
+  entries.sort((a, b) => {
+    if (traffic(a.port) !== traffic(b.port)) return traffic(b.port) - traffic(a.port);
+    if (a.port.name !== b.port.name) return a.port.name < b.port.name ? -1 : 1;
+    return a.port.type < b.port.type ? -1 : 1;
+  });
+  const total = entries.reduce((sum, { port }) => sum + traffic(port), 0);
+  const max = entries.reduce((top, { port }) => Math.max(top, traffic(port)), 0);
   return h('div', { class: 'client-tunnels' },
-    h('div', { class: 'client-tunnels-title' }, t('clients.tunnelTraffic')),
-    ports.map((p) => h('div', { class: 'client-tunnel' },
-      h('div', { class: 'client-tunnel-name' },
-        h('span', { class: 'mono' }, p.name),
-        badge(p.type),
-        p.where ? h('span', { class: 'muted mono' }, p.where) : null),
-      h('div', { class: 'client-tunnel-stats' },
-        trafficLine('download', p.todayIn, t('clients.received')),
-        trafficLine('upload', p.todayOut, t('clients.sent'), true),
-        h('span', { class: 'client-conns' }, connectionsText(p.connections))))));
+    h('div', { class: 'client-tunnels-head' },
+      h('div', { class: 'client-tunnels-title' }, icon('network'), t('clients.tunnelTraffic')),
+      h('div', { class: 'client-tunnels-meta' },
+        total > 0
+          ? h('span', { class: 'client-live', title: t('clients.tunnelLiveHint') },
+            h('span', { class: 'client-live-dot dot-pulse' }), t('clients.tunnelLive'))
+          : null,
+        h('span', { class: 'client-tunnels-total' }, t('clients.tunnelTotal', { total: formatBytes(total) })))),
+    h('div', { class: 'client-tunnel-list' },
+      entries.map(({ port: p, color }) => {
+        const value = traffic(p);
+        const active = value > 0;
+        const intensity = active ? 0.25 + 0.75 * Math.sqrt(value / (max || 1)) : 0.03;
+        return h('div', { class: 'client-tunnel' },
+          h('div', { class: 'client-tunnel-name' },
+            h('span', { class: 'client-tunnel-dot', style: { background: color }, 'aria-hidden': 'true' }),
+            h('span', { class: 'mono' }, p.name),
+            badge(p.type),
+            p.where ? h('span', { class: 'muted mono' }, p.where) : null),
+          active
+            ? sparkline(`${clientKey}|${p.name}|${p.type}`, intensity, active, color)
+            : h('span', { class: 'client-tunnel-idle' }, t('clients.tunnelIdle')),
+          h('div', { class: 'client-tunnel-stats' },
+            trafficLine('download', p.todayIn, t('clients.received')),
+            trafficLine('upload', p.todayOut, t('clients.sent'), true),
+            h('span', { class: 'client-conns' }, connectionsText(p.connections))));
+      })));
 }
 
 /** Bouton qui ouvre le détail des tunnels sous la ligne du client.
@@ -136,8 +311,11 @@ function table(frps) {
       }, ago(Math.round(now - c.lastConnected)))
       : h('td', { class: 'client-last-cell muted', 'data-label': t('clients.col.last') }, '—');
     const key = [S.iid, c.clientID, c.user, c.ip, c.hostname].filter(Boolean).join('\u0000');
+    // Clé DOM sans NUL : les attributs data-* n'acceptent pas ce caractère.
+    // DOM key without NUL: data-* attributes do not accept that character.
+    const sparkKey = key.replace(/\u0000/g, '|');
     const expanded = S.expanded.has(key);
-    const details = tunnelDetails(c);
+    const details = tunnelDetails(c, sparkKey);
     const detailId = `client-detail-${index}`;
     const detail = details
       ? h('tr', { class: 'client-detail-row', id: detailId, hidden: !expanded },
@@ -165,15 +343,13 @@ function table(frps) {
     return detail ? [main, detail] : main;
   };
 
-  return h('section', { class: 'card' },
-    h('div', { class: 'card-head' },
-      h('div', null,
-        h('h2', { class: 'card-title' }, t('clients.list')),
-        h('p', { class: 'card-desc' }, t('clients.countLine', { online, total: clients.length })))),
-    h('div', { class: 'fw-table-wrap client-table-wrap' },
-      h('table', { class: 'fw-table client-table' },
-        h('thead', null, h('tr', null, head)),
-        h('tbody', null, clients.map((c, i) => row(c, i))))));
+  return h('section', null,
+    sectionHead({ title: t('clients.list'), description: t('clients.countLine', { online, total: clients.length }) }),
+    h('div', { class: 'card' },
+      h('div', { class: 'fw-table-wrap client-table-wrap' },
+        h('table', { class: 'fw-table client-table' },
+          h('thead', null, h('tr', null, head)),
+          h('tbody', null, clients.map((c, i) => row(c, i)))))));
 }
 
 function body(frps) {
@@ -235,17 +411,20 @@ export default {
     view.append(h('div', { class: 'page' },
       pageHeader({
         title: t('clients.title'), description: t('clients.description'),
-        actions: [ids.length > 1 ? instSel : null, refresh].filter(Boolean),
+        actions: [ids.length > 1 ? selectPill(t('common.instance'), instSel) : null, refresh].filter(Boolean),
       }),
       S.els.body));
 
     await load();
+    startSparks();
     S.timer = setInterval(load, POLL_MS);
   },
 
   unmount() {
     clearInterval(S.timer);
     S.timer = null;
+    clearInterval(sparkTimer);
+    sparkTimer = null;
     S.expanded.clear();
     S.els = {};
   },

@@ -225,6 +225,13 @@ export function input(attrs = {}) {
   return h('input', { class: `input${attrs.mono ? ' input-mono' : ''}`, type: 'text', ...attrs, mono: null });
 }
 
+/** Menu déroulant précédé d'un libellé discret, en pastille (choix d'instance).
+ *  Dropdown preceded by a discreet label, in a pill (instance picker). */
+export function selectPill(label, control) {
+  return h('label', { class: 'select-pill' },
+    h('span', { class: 'select-pill-label' }, label), control);
+}
+
 export function select(options, value, attrs = {}) {
   const el = h('select', { class: 'select', ...attrs },
     options.map((o) => {
@@ -313,6 +320,17 @@ export function callout({ type = 'info', title, text, actions, iconName, compact
       title && h('div', { class: 'callout-title' }, title),
       text && h('div', { class: 'callout-text' }, text),
       actions && actions.length ? h('div', { class: 'callout-actions' }, actions) : null));
+}
+
+/** En-tête de section : même structure partout (titre, description, actions).
+ *  Section header: same structure everywhere (title, description, actions). */
+export function sectionHead({ title, description, actions = [] }) {
+  const shown = actions.filter(Boolean);
+  return h('div', { class: 'section-head' },
+    h('div', null,
+      h('h2', { class: 'section-title' }, title),
+      description && h('p', { class: 'section-desc' }, description)),
+    shown.length ? h('div', { class: 'page-actions' }, shown) : null);
 }
 
 export function emptyState({ iconName = 'info', title, text, actions }) {

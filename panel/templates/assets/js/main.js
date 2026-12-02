@@ -9,20 +9,27 @@ import {
 import { h, button, openDialog, callout } from './ui.js';
 import { registerPage, startRouter, navigate } from './router.js';
 import dashboard from './pages/dashboard.js';
+import instanceConfig from './pages/config.js';
 import tunnels from './pages/tunnels.js';
 import clients from './pages/clients.js';
 import firewall from './pages/firewall.js';
 import logs from './pages/logs.js';
 import settings from './pages/settings.js';
 
-// Configuration, notifications, mises à jour, comptes et connexion unique sont
-// des sections de Réglages
+// Notifications, mises à jour, comptes et connexion unique sont des sections de
+// Réglages ; la configuration d'une instance a sa propre page.
+// Notifications, updates, accounts and single sign-on are Settings sections;
+// an instance configuration has its own page.
 // Pages Serveur et Réseau retirées de la navigation : leurs modules restent
 // dans pages/ pour une refonte. Les anciennes adresses redirigent vers le
 // tableau de bord.
 // Server and Network pages removed from navigation: their modules stay in
 // pages/ for a rework. The old addresses redirect to the dashboard.
-const PAGES = [dashboard, tunnels, clients, firewall, logs, settings];
+// « instance » n'a pas de lien de navigation : sa page s'ouvre depuis la
+// carte d'une instance ou après sa création.
+// "instance" has no navigation link: its page opens from an instance card or
+// after its creation.
+const PAGES = [dashboard, instanceConfig, tunnels, clients, firewall, logs, settings];
 const canOpen = (page) => !page.perm || can(page.perm);
 
 const WELCOME_KEY = 'frpMgrWelcomeSeen';

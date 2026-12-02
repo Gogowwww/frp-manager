@@ -4,7 +4,7 @@ import { t } from '../i18n.js';
 import { api } from '../api.js';
 import { store, can, refreshStatus } from '../store.js';
 import {
-  h, icon, button, busy, toast, toastError, field, input, callout, card, confirmDialog, copyButton,
+  h, icon, button, busy, toast, toastError, callout, card, confirmDialog, copyButton,
 } from '../ui.js';
 
 const DOCKER_PULL = 'docker pull ghcr.io/gogowwww/frp-manager:latest';
@@ -23,7 +23,7 @@ export default {
     if (store.inDocker && !store.standalone) {
       host.append(
         callout({ type: 'warn', compact: true, iconName: 'box', title: t('updates.dockerTitle'), text: t('updates.dockerText') }),
-        panelCard());
+        panelCard('settings-wide'));
       return;
     }
     // Mode autonome : frp se met à jour ici, le panel avec l'image
@@ -31,15 +31,9 @@ export default {
     if (store.standalone) {
       host.append(callout({ type: 'info', compact: true, iconName: 'box', title: t('updates.standaloneTitle'), text: t('updates.standaloneText') }));
     }
-    // frp et panel côte à côte, les outils de dépannage regroupés en dessous
-    host.append(
-      h('div', { class: 'grid-2 card-pair update-cards' }, frpCard(), panelCard()),
-      h('section', null,
-        h('div', { class: 'section-head' },
-          h('div', null,
-            h('h3', { class: 'section-title' }, t('updates.toolsTitle')),
-            h('p', { class: 'section-desc' }, t('updates.toolsDesc')))),
-        h('div', { class: 'card' }, can('updates.install') && manualCard(), connectivityCard())));
+    // frp et panel côte à côte, dans la grille commune (mêmes hauteurs)
+    // frp and panel side by side, in the shared grid (equal heights)
+    host.append(frpCard(), panelCard());
   },
 
   unmount() {
@@ -138,7 +132,7 @@ function frpCard() {
 
   later(check, 0);
   return card({
-    title: t('updates.frpTitle'), description: t('updates.frpDesc'),
+    title: t('updates.frpTitle'), description: t('updates.frpDesc'), cls: 'update-card',
     body: h('div', { class: 'form-stack' }, cells.el, logWrap),
     foot: [checkBtn, installBtn],
   });
@@ -168,64 +162,9 @@ function pollFrpLog(onDone) {
   });
 }
 
-function manualCard() {
-  const version = input({ placeholder: '0.68.1', mono: true, style: { maxWidth: '160px' } });
-  const file = h('input', { type: 'file', class: 'input', accept: '.tar.gz,.gz' });
-  const uploadBtn = button(t('updates.manualInstall'), { variant: 'primary', iconName: 'upload', onClick: () => busy(uploadBtn, upload) });
-
-  async function upload() {
-    const f = file.files[0];
-    const v = version.value.trim();
-    if (!f) { toast(t('updates.manualNoFile'), 'error'); return; }
-    if (!v) { toast(t('updates.manualNoVersion'), 'error'); version.focus(); return; }
-    const form = new FormData();
-    form.append('file', f);
-    form.append('version', v);
-    try {
-      const d = await api('/api/update/upload', { method: 'POST', form });
-      if (!d.ok) { toast(d.msg, 'error'); return; }
-      toast(t('updates.installing'), 'info');
-      await pollFrpLog();
-    } catch (e) { toastError(e); }
-  }
-
-  const releases = h('a', { href: 'https://github.com/fatedier/frp/releases', target: '_blank', rel: 'noopener' }, 'github.com/fatedier/frp/releases');
-  return h('details', { class: 'disclosure' },
-    h('summary', null, icon('chevron-down'), t('updates.manualTitle'), h('span', { class: 'summary-hint' }, t('updates.manualHint'))),
-    h('div', { class: 'disclosure-body' },
-      h('p', { class: 'field-hint', style: { fontSize: '13.5px' } }, t('updates.manualText1'), ' ', releases, t('updates.manualText2')),
-      h('div', { class: 'form-grid', style: { gridTemplateColumns: 'minmax(0,160px) minmax(0,1fr)' } },
-        field({ label: t('updates.manualVersion'), control: version }),
-        field({ label: t('updates.manualFile'), control: file })),
-      h('div', null, uploadBtn)));
-}
-
-function connectivityCard() {
-  const grid = h('div', { class: 'source-grid' });
-  const testBtn = button(t('updates.connTest'), { iconName: 'globe', onClick: () => busy(testBtn, test) });
-
-  async function test() {
-    grid.replaceChildren(h('p', { class: 'muted' }, t('updates.connTesting')));
-    try {
-      const d = await api('/api/connectivity');
-      const entries = Object.entries(d.sources || {});
-      if (!entries.length) { grid.replaceChildren(h('p', { class: 'muted' }, t('updates.connNone'))); return; }
-      grid.replaceChildren(...entries.map(([name, s]) => h('div', { class: `source ${s.ok ? 'ok' : 'ko'}` },
-        icon(s.ok ? 'check-circle' : 'alert'),
-        h('div', { style: { minWidth: '0' } },
-          h('div', { class: 'source-name' }, name),
-          h('div', { class: 'source-meta' }, s.ok ? s.version : (s.error || t('updates.unreachable')))))));
-    } catch (e) { grid.replaceChildren(); toastError(e); }
-  }
-
-  return h('details', { class: 'disclosure' },
-    h('summary', null, icon('chevron-down'), t('updates.connTitle'), h('span', { class: 'summary-hint' }, t('updates.connHint'))),
-    h('div', { class: 'disclosure-body' }, h('div', null, testBtn), grid));
-}
-
 // ── Panel ──────────────────────────────────────────────────────────────────
 
-function panelCard() {
+function panelCard(cls = '') {
   const cells = versionCells();
   const term = h('pre', { class: 'term', 'data-empty': t('updates.logEmpty'), 'aria-live': 'polite' });
   const logWrap = h('div', { class: 'field', hidden: true }, h('span', { class: 'field-label' }, t('updates.log')), term);
@@ -331,7 +270,8 @@ function panelCard() {
   later(check, 0);
   return card({
     title: t('updates.panelTitle'), description: t('updates.panelDesc'),
+    cls: `update-card ${cls}`.trim(), headActions: releaseLink,
     body: h('div', { class: 'form-stack' }, cells.el, extra, logWrap),
-    foot: [releaseLink, checkBtn, updateBtn],
+    foot: [checkBtn, updateBtn],
   });
 }

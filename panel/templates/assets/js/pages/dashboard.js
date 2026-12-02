@@ -7,7 +7,7 @@ import {
 } from '../store.js';
 import {
   h, icon, button, busy, toast, toastResult, toastError, confirmDialog, promptDialog, menuButton,
-  switchControl, switchRow, openDialog, callout, emptyState, pageHeader, field, input, select, segmented, setFieldError,
+  switchControl, switchRow, openDialog, callout, emptyState, pageHeader, sectionHead, field, input, select, segmented, setFieldError,
 } from '../ui.js';
 import { navigate } from '../router.js';
 import { renderLog } from './updates.js';
@@ -65,7 +65,9 @@ export default {
       pageHeader({ title: t('dashboard.title'), description: t('dashboard.description'), actions: [reinstallSlot, newBtn, detectBtn] }),
       alerts,
       orphanSlot,
-      grid));
+      h('section', null,
+        sectionHead({ title: t('dashboard.servicesTitle'), description: t('dashboard.servicesDesc') }),
+        grid)));
 
     const render = () => {
       const signature = JSON.stringify([store.instances, store.nicknames, store.hasPassword, store.updates, store.inDocker, store.standalone, store.ready]);
@@ -96,16 +98,7 @@ function renderAlerts(host) {
       actions: [button(t('dashboard.setPassword'), { variant: 'primary', size: 'sm', onClick: () => navigate('settings') })],
     }));
   }
-  if ((store.updates.frp || store.updates.panel) && can('updates.view')) {
-    const what = store.updates.frp && store.updates.panel ? 'both' : store.updates.frp ? 'frp' : 'panel';
-    items.push(callout({
-      type: 'info', iconName: 'download', title: t(`dashboard.update.${what}`),
-      actions: [button(t('dashboard.seeUpdates'), { size: 'sm', onClick: () => navigate('settings', { s: 'updates' }) })],
-    }));
-  }
-  if (store.standalone) {
-    items.push(callout({ type: 'info', compact: true, iconName: 'box', title: t('dashboard.standaloneTitle'), text: t('dashboard.standaloneText') }));
-  } else if (store.inDocker) {
+  if (store.inDocker && !store.standalone) {
     items.push(callout({ type: 'warn', compact: true, iconName: 'box', title: t('dashboard.dockerTitle'), text: t('dashboard.dockerText') }));
   }
   host.replaceChildren(...items);
@@ -224,11 +217,9 @@ function serviceCard(iid) {
   if (can('instances.control')) menuItems.push({ label: t('dashboard.rename'), icon: 'edit', onSelect: () => rename(iid) });
   if (can('logs.view')) menuItems.push({ label: t('dashboard.viewLogs'), icon: 'logs', onSelect: () => navigate('logs', { iid }) });
   if (!docker) {
-    // La page Serveur est retirée de la navigation : ne pas envoyer un frps
-    // vers Réglages → Configuration, qui ne montre que les frpc.
-    // The Server page is removed from navigation: do not send an frps to
-    // Settings → Configuration, which only shows frpc instances.
-    if (can('config.read') && inst.type !== 'frps') menuItems.push({ label: t('dashboard.editConfig'), icon: 'config', onSelect: () => navigate('settings', { s: 'config', iid }) });
+    // Chaque instance a sa page de configuration, frps comme frpc.
+    // Each instance has its own configuration page, frps and frpc alike.
+    if (can('config.read')) menuItems.push({ label: t('dashboard.editConfig'), icon: 'config', onSelect: () => navigate('instance', { iid }) });
     // Recharger applique la config en vigueur : à chaud pour frpc, par un
     // redémarrage automatique pour frps
     // Reload applies the current config: live for frpc, through an automatic
@@ -429,6 +420,15 @@ async function newInstance() {
       copySelect.addEventListener('change', refresh);
       refresh();
 
+      // Créée, l'instance s'ouvre sur sa configuration : c'est là qu'on renseigne
+      // le serveur et le jeton avant de la démarrer.
+      // Created, the instance opens on its configuration: that is where the
+      // server and token are filled in before starting it.
+      const configure = switchRow({
+        label: t('dashboard.new.configure'),
+        description: t('dashboard.new.configureHint'),
+        checked: true,
+      });
       const createBtn = button(t('dashboard.new.create'), { variant: 'primary', type: 'submit', form: 'new-instance-form', iconName: 'plus' });
       const submit = (e) => {
         e.preventDefault();
@@ -442,7 +442,7 @@ async function newInstance() {
         busy(createBtn, async () => {
           try {
             const d = await post('/api/instance/create', { type, name: suffix(), copy_from: copySelect.value });
-            if (d.ok) { close(d); return; }
+            if (d.ok) { close({ ...d, configure: configure.input.checked }); return; }
             errorBox.replaceChildren(callout({ type: 'danger', compact: true, text: d.msg || t('errors.generic') }));
             errorBox.hidden = false;
           } catch (err) { toastError(err); }
@@ -453,6 +453,7 @@ async function newInstance() {
           h('div', { class: 'field' }, h('span', { class: 'field-label' }, t('dashboard.new.type')), typeControl),
           h('div', null, field({ label: t('dashboard.new.name'), hint: t('dashboard.new.nameHint'), control: nameInput }), preview),
           h('div', null, field({ label: t('dashboard.new.copy'), control: copySelect }), copyHint),
+          configure,
           manualBox,
           errorBox)],
         foot: [button(t('common.cancel'), { onClick: () => close(undefined) }), createBtn],
@@ -463,6 +464,7 @@ async function newInstance() {
   toast(result.msg || t('dashboard.new.created', { id: result.id }), 'success', 6000);
   orphanKey = '';
   await detect().catch(() => {});
+  if (result.configure) navigate('instance', { iid: result.id });
 }
 
 /** Configs déposées à la main sans service systemd (frpc-ancelade.toml à côté

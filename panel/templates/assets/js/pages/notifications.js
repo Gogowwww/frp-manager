@@ -29,7 +29,6 @@ const GROUPS = [
   ['security', ['login.locked', 'login.success']],
   ['changes', ['config.saved', 'firewall.saved']],
   ['updates', ['update.panel', 'update.frp', 'update.frp_installed', 'panel.started']],
-  ['network', ['network.threshold']],
 ];
 // Modèles de départ : un clic remplit nom, événements et options
 const PRESETS = [
@@ -39,7 +38,7 @@ const PRESETS = [
   { id: 'all', events: ['*'], cooldown: 0 },
 ];
 
-const S = { hooks: [], events: [], history: [], alert: { threshold_gb: 0 }, els: {} };
+const S = { hooks: [], events: [], history: [], els: {} };
 
 export default {
   id: 'notifications',
@@ -50,15 +49,23 @@ export default {
   actions: () => (can('webhooks.manage') ? [button(t('notifications.add'), { variant: 'primary', iconName: 'plus', onClick: () => edit(null) })] : []),
 
   async mount(host) {
-    S.els.alert = h('div');
-    S.els.list = h('div', { class: 'card' });
-    S.els.history = h('div');
-    host.append(S.els.alert, S.els.list, S.els.history);
-    loadAlert();
+    S.els.listBody = h('div');
+    S.els.list = card({
+      title: t('notifications.listTitle'), description: t('notifications.listDesc'),
+      cls: 'card-list', body: S.els.listBody,
+    });
+    S.els.historyBody = h('div');
+    S.els.history = card({
+      title: t('notifications.history.title'), description: t('notifications.history.desc'),
+      headActions: button('', { variant: 'ghost', size: 'sm', iconName: 'refresh', title: t('common.refresh'), onClick: refreshHistory }),
+      body: S.els.historyBody,
+    });
+    host.append(S.els.list, S.els.history);
     try {
       apply(await apiOk('/api/webhooks'));
     } catch (e) {
-      S.els.list.replaceChildren(callout({ type: 'danger', title: t('notifications.loadError'), text: e.message }));
+      S.els.listBody.replaceChildren(callout({ type: 'danger', title: t('notifications.loadError'), text: e.message }));
+      S.els.historyBody.replaceChildren(h('p', { class: 'fw-pad muted' }, t('notifications.history.empty')));
     }
   },
 };
@@ -68,55 +75,6 @@ function apply(d) {
   if (d.events) S.events = d.events;
   if (d.history) S.history = d.history;
   render();
-}
-
-// Seuil de consommation : réglage global, avec la permission des webhooks
-// qu'il déclenche.
-// Usage threshold: a global setting, with the permission of the webhooks it
-// triggers.
-async function loadAlert() {
-  try {
-    const d = await apiOk('/api/network/alert');
-    S.alert.threshold_gb = Number(d.threshold_gb) || 0;
-  } catch { S.alert.threshold_gb = 0; }
-  renderAlert();
-}
-
-function renderAlert() {
-  if (!S.els.alert) return;
-  const gb = S.alert.threshold_gb;
-  const manage = can('webhooks.manage');
-  const threshold = input({
-    value: gb ? String(gb) : '0', type: 'number', min: '0', max: '1000000', step: 'any',
-    inputmode: 'decimal', mono: true, disabled: !manage,
-  });
-  const saveBtn = manage ? button(t('notifications.alert.save'), {
-    variant: 'primary', iconName: 'check-circle', onClick: () => busy(saveBtn, () => saveAlert(threshold)),
-  }) : null;
-  S.els.alert.replaceChildren(card({
-    title: t('notifications.alert.title'),
-    description: t('notifications.alert.desc'),
-    body: h('div', { class: 'form-stack' },
-      field({ label: t('notifications.alert.field'), control: threshold, hint: t('notifications.alert.hint') }),
-      h('p', { class: 'field-hint' }, t('notifications.alert.eventHint'))),
-    foot: saveBtn ? [saveBtn] : null,
-  }));
-}
-
-async function saveAlert(threshold) {
-  const gb = Number(threshold.value);
-  if (!Number.isFinite(gb) || gb < 0 || gb > 1000000) {
-    toast(t('notifications.alert.invalid'), 'danger');
-    threshold.focus();
-    return;
-  }
-  try {
-    const d = await api('/api/network/alert', { method: 'POST', body: { threshold_gb: gb } });
-    if (!d.ok) { toastResult(d); return; }
-    S.alert.threshold_gb = Number(d.threshold_gb) || 0;
-    renderAlert();
-    toast(t('notifications.alert.saved'), 'success');
-  } catch (err) { toastError(err); }
 }
 
 async function refreshHistory() {
@@ -138,7 +96,8 @@ async function persist(hooks, okMessage) {
 }
 
 function render() {
-  const host = S.els.list;
+  const host = S.els.listBody;
+  if (!host) return;
   if (!S.hooks.length) {
     host.replaceChildren(emptyState({
       iconName: 'bell', title: t('notifications.emptyTitle'), text: t('notifications.emptyText'),
@@ -181,7 +140,7 @@ function render() {
 }
 
 function renderHistory() {
-  if (!S.hooks.length && !S.history.length) { S.els.history.replaceChildren(); return; }
+  if (!S.els.historyBody) return;
   const body = S.history.length
     ? h('div', { class: 'fw-table-wrap' }, h('table', { class: 'fw-table' },
       h('thead', null, h('tr', null, ['time', 'webhook', 'event', 'result'].map((k) => h('th', null, t(`notifications.history.${k}`))))),
@@ -191,11 +150,7 @@ function renderHistory() {
         h('td', null, e.event === 'test' ? t('notifications.history.test') : eventLabel(e.event)),
         h('td', null, badge(e.ok ? t('notifications.history.sent') : t('notifications.history.failed', { detail: e.msg }), e.ok ? 'success' : 'danger')))))))
     : h('p', { class: 'fw-pad muted' }, t('notifications.history.empty'));
-  S.els.history.replaceChildren(card({
-    title: t('notifications.history.title'), description: t('notifications.history.desc'),
-    headActions: button('', { variant: 'ghost', size: 'sm', iconName: 'refresh', title: t('common.refresh'), onClick: refreshHistory }),
-    body, cls: 'nt-history',
-  }));
+  S.els.historyBody.replaceChildren(body);
 }
 
 async function sendTest(hook) {

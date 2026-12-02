@@ -3,7 +3,7 @@
 import { t, getLocale } from '../i18n.js';
 import { api } from '../api.js';
 import { store, instanceIds, displayName, isDocker } from '../store.js';
-import { h, icon, button, busy, select, segmented, emptyState, pageHeader, toast, toastError } from '../ui.js';
+import { h, icon, button, busy, select, selectPill, segmented, emptyState, pageHeader, toast, toastError } from '../ui.js';
 import { navigate, replaceParams } from '../router.js';
 
 const MAX_LINES = 2000;
@@ -72,7 +72,7 @@ export default {
     S.els = { out: h('pre', { class: 'log-view', tabindex: '0', 'aria-label': t('logs.title'), 'aria-live': 'off' }), source, liveBtn, livePill };
 
     view.append(h('div', { class: 'page' },
-      pageHeader({ title: t('logs.title'), description: t('logs.description'), actions: ids.length > 1 ? [instSel] : [] }),
+      pageHeader({ title: t('logs.title'), description: t('logs.description'), actions: ids.length > 1 ? [selectPill(t('common.instance'), instSel)] : [] }),
       h('section', { class: 'card' },
         h('div', { class: 'toolbar' },
           source,

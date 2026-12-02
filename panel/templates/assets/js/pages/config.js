@@ -1,4 +1,4 @@
-// ── Réglages › Configuration frps / frpc (hors tunnels) ───────────────────
+// ── Page d'une instance › Configuration frps / frpc (hors tunnels) ────────
 // Formulaire décrit par un schéma : sections → champs. Chaque champ connaît sa
 // clé TOML (lecture) et son nom dans l'objet de valeurs passé au générateur.
 
@@ -6,8 +6,8 @@ import { t, hasKey } from '../i18n.js';
 import { apiOk, post } from '../api.js';
 import { store, can, instanceIds, displayName, isDocker } from '../store.js';
 import {
-  h, icon, button, toast, toastError, confirmDialog, field, input, select, secretInput, switchRow,
-  callout, emptyState, card, saveBar,
+  h, icon, button, toast, toastError, confirmDialog, field, input, select, selectPill, secretInput, switchRow,
+  callout, emptyState, card, saveBar, pageHeader,
 } from '../ui.js';
 import { parseToml, generateServer, generateClient, mergeConnection, randomPort, unbracket } from '../toml.js';
 import { navigate, replaceParams } from '../router.js';
@@ -174,10 +174,13 @@ function updateSaveBar() { if (S.els.savebar) S.els.savebar.hidden = !isDirty();
 function beforeUnload(e) { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } }
 
 // ── Formulaire partagé ─────────────────────────────────────────────────────
-// Monté par Réglages → Configuration (frpc) et par la page Serveur (frps).
-// `only` limite les instances proposées et le schéma affiché.
-// Shared form: mounted by Settings → Configuration (frpc) and by the Server
-// page (frps). `only` limits the instances offered and the schema shown.
+// Monté par la page d'une instance (#/instance?iid=…) et par la page Serveur,
+// conservée hors navigation (frps). `only` limite les instances proposées et le
+// schéma affiché ; `selector` affiche le choix de l'instance dans l'en-tête.
+// Shared form: mounted by the instance page (#/instance?iid=…) and by the
+// Server page, kept out of navigation (frps). `only` limits the instances
+// offered and the schema shown; `selector` shows the instance picker in the
+// header.
 
 /**
  * Monte le formulaire de configuration d'une instance.
@@ -185,31 +188,37 @@ function beforeUnload(e) { if (isDirty()) { e.preventDefault(); e.returnValue = 
  *
  * @param {HTMLElement} host
  * @param {{params?: object, actions?: HTMLElement, only?: 'frps'|'frpc'|null,
- *          emptyText?: string, onInstanceChange?: (iid: string) => void}} opts
+ *          emptyText?: string, onInstanceChange?: (iid: string) => void,
+ *          selector?: boolean}} opts
  */
-export async function mountConfig(host, { params = {}, actions, only = null, emptyText, onInstanceChange } = {}) {
+export async function mountConfig(host, {
+  params = {}, actions, only = null, emptyText, onInstanceChange, selector = true,
+} = {}) {
   const ids = instanceIds((i) => !only || i.type === only);
-  S.iid = ids.includes(params.iid) ? params.iid : ids.find((id) => !isDocker(store.instances[id])) || ids[0] || '';
+  // Sans sélecteur, la page ne montre que l'instance de l'adresse : une adresse
+  // inconnue n'ouvre pas la première instance venue.
+  // Without a selector, the page only shows the instance from the address: an
+  // unknown address does not open the first instance at hand.
+  S.iid = ids.includes(params.iid) ? params.iid
+    : selector ? ids.find((id) => !isDocker(store.instances[id])) || ids[0] || '' : '';
   S.snapshot = '';
   S.controls = {};
   window.addEventListener('beforeunload', beforeUnload);
 
-  if (ids.length > 1) {
+  if (selector && ids.length > 1) {
     const sel = select(ids.map((id) => ({ value: id, label: displayName(id) })), S.iid, {
       class: 'select select-inline', 'aria-label': t('common.instance'),
     });
     sel.addEventListener('change', async () => {
       if (isDirty() && !(await confirmLeave())) { sel.value = S.iid; return; }
       S.iid = sel.value;
-      // La page Serveur (conservée hors navigation) utilisait #/server?iid=…,
-      // Réglages garde la sienne.
-      // The Server page (kept out of navigation) used #/server?iid=…, Settings
-      // keeps its own address.
-      replaceParams(only === 'frps' ? { iid: S.iid } : { s: 'config', iid: S.iid });
+      // Garde la page courante (#/server?iid=…, #/instance?iid=…).
+      // Keeps the current page (#/server?iid=…, #/instance?iid=…).
+      replaceParams({ iid: S.iid });
       onInstanceChange?.(S.iid);
       load();
     });
-    actions?.append(sel);
+    actions?.append(selectPill(t('common.instance'), sel));
   }
 
   S.els.body = h('div', { class: 'form-stack', style: { gap: '20px' } });
@@ -245,15 +254,32 @@ export function unmountConfig() {
 // Unsaved changes: confirmation before leaving.
 export function configCanLeave() { return isDirty() ? confirmLeave() : true; }
 
-export default {
-  id: 'config',
-  icon: 'config',
-  title: () => t('config.title'),
-  description: () => t('config.description'),
-  visible: () => can('config.read'),
+// ── Page d'une instance : sa configuration ────────────────────
+// Une page par instance (#/instance?iid=frpc-maison), ouverte depuis sa carte
+// du tableau de bord ou juste après sa création. La configuration frp ne vit
+// plus dans Réglages.
+// One page per instance (#/instance?iid=frpc-home), opened from its dashboard
+// card or right after creation. frp configuration no longer lives in Settings.
 
-  // actions : en-tête de la section (choix de l'instance)
-  mount(host, opts = {}) { return mountConfig(host, { ...opts, only: 'frpc' }); },
+export default {
+  id: 'instance',
+  title: () => t('config.pageTitle'),
+  perm: 'config.read',
+
+  async mount(view, params = {}) {
+    const iid = params.iid && store.instances[params.iid] ? params.iid : '';
+    if (!iid) { navigate('dashboard'); return; }
+    const inst = store.instances[iid];
+    const file = inst.config_path || inst.config || '';
+    const host = h('div');
+    view.append(h('div', { class: 'page' },
+      pageHeader({
+        title: displayName(iid),
+        description: `${t(`instance.type.${inst.type === 'frps' ? 'frps' : 'frpc'}`)}${file ? ` · ${file}` : ''}`,
+      }),
+      host));
+    await mountConfig(host, { params, selector: false });
+  },
 
   unmount() { unmountConfig(); },
 
@@ -300,14 +326,16 @@ async function load(discarded = false) {
   if (!data.exists) top.push(callout({ type: 'info', text: t('config.missingFile', { path: inst.config_path || inst.config || '' }) }));
 
   const sections = SCHEMA[S.type];
-  const basic = sections.filter((s) => !s.advanced).map((s) => sectionCard(s, cfg));
+  const basic = sections.filter((s) => !s.advanced).map((s) => sectionFields(s, cfg));
   const advanced = sections.filter((s) => s.advanced).map((s) => sectionBlock(s, cfg));
 
-  // Sections principales deux par deux (la dernière seule en pleine largeur si impaire)
-  const rows = [];
-  for (let i = 0; i < basic.length; i += 2) {
-    rows.push(basic[i + 1] ? h('div', { class: 'grid-2 card-pair' }, basic[i], basic[i + 1]) : basic[i]);
-  }
+  // Paramètres courants réunis dans une seule feuille : les sections se
+  // suivent au lieu de laisser des cartes de hauteurs inégales côte à côte.
+  // Common settings in one sheet: sections follow each other instead of
+  // leaving side-by-side cards with uneven heights.
+  const basicCard = basic.length
+    ? card({ cls: 'config-settings', body: h('div', { class: 'form-sections' }, basic) })
+    : null;
 
   const advancedSection = h('section', null,
     h('div', { class: 'section-head' },
@@ -316,7 +344,7 @@ async function load(discarded = false) {
         h('p', { class: 'section-desc' }, t('config.advancedDesc')))),
     h('div', { class: 'card' }, advanced));
 
-  S.els.body.replaceChildren(...top, ...rows, advancedSection);
+  S.els.body.replaceChildren(...top, ...[basicCard, advancedSection].filter(Boolean));
   // Référence = le fichier tel qu'il est : une adresse entre crochets, déjà
   // corrigée dans le champ, fait apparaître la barre d'enregistrement
   // Reference = the file as it is: a bracketed address, already fixed in the
@@ -342,7 +370,8 @@ function buildFields(section, cfg) {
     S.controls[section.toggle.name] = toggleInput;
     fieldEls.push(row);
   }
-  const grid = h('div', { class: 'form-grid' });
+  const cols = section.fields.length === 4 ? 2 : Math.min(section.fields.length, 3);
+  const grid = h('div', { class: 'form-grid', dataset: { cols: String(cols) } });
   for (const f of section.fields) {
     const raw = cfg[f.key];
     const label = t(`config.fields.${f.name}.label`);
@@ -408,13 +437,21 @@ function buildFields(section, cfg) {
   return fieldEls;
 }
 
-function sectionCard(section, cfg) {
-  return card({ title: sectionTitle(section), description: sectionDesc(section), body: h('div', { class: 'form-stack' }, buildFields(section, cfg)) });
+function sectionFields(section, cfg) {
+  return h('section', { class: 'form-section' },
+    h('div', { class: 'form-section-head' },
+      h('h2', { class: 'form-section-title' }, sectionTitle(section)),
+      h('p', { class: 'form-section-desc' }, sectionDesc(section))),
+    h('div', { class: 'form-stack' }, buildFields(section, cfg)));
 }
 
 function sectionBlock(section, cfg) {
   return h('details', { class: 'disclosure' },
-    h('summary', null, icon('chevron-down'), sectionTitle(section), h('span', { class: 'summary-hint' }, sectionDesc(section))),
+    h('summary', null,
+      icon('chevron-down'),
+      h('span', { class: 'disclosure-text' },
+        h('span', { class: 'disclosure-title' }, sectionTitle(section)),
+        h('span', { class: 'disclosure-desc' }, sectionDesc(section)))),
     h('div', { class: 'disclosure-body' }, h('div', { class: 'form-stack' }, buildFields(section, cfg))));
 }
 

@@ -22,8 +22,13 @@ export const users = {
   actions: () => [button(t('users.add'), { variant: 'primary', iconName: 'plus', onClick: () => { if (S.data) edit(null); } })],
 
   async mount(host) {
-    S.els.list = h('div', { class: 'card' }, h('div', { class: 'skeleton', style: { height: '120px' } }));
-    host.append(S.els.list);
+    S.els.listBody = h('div', null, h('div', { class: 'skeleton', style: { height: '100px', margin: '20px' } }));
+    host.append(
+      card({
+        title: t('users.listTitle'), description: t('users.listDesc'), cls: 'card-list',
+        body: S.els.listBody,
+      }),
+      rolesCard());
     await reload();
   },
 
@@ -52,7 +57,7 @@ async function reload() {
     S.data = await apiOk('/api/users');
     renderList();
   } catch (e) {
-    S.els.list?.replaceChildren(callout({ type: 'danger', title: t('users.loadError'), text: e.message }));
+    S.els.listBody?.replaceChildren(callout({ type: 'danger', title: t('users.loadError'), text: e.message }));
   }
 }
 
@@ -62,7 +67,7 @@ const when = (iso) => (iso ? new Date(iso).toLocaleString(getLocale()) : t('user
 const instName = (iid) => (store.instances[iid] ? displayName(iid) : iid);
 
 function renderList() {
-  const host = S.els.list;
+  const host = S.els.listBody;
   if (!host) return;
   const list = S.data.users;
   if (!list.length) {
@@ -98,6 +103,20 @@ function renderList() {
       editable && button('', { variant: 'ghost', size: 'sm', iconName: 'edit', title: t('common.edit'), onClick: (e) => { e.stopPropagation(); open(); } }),
       editable && button('', { variant: 'ghost-danger', size: 'sm', iconName: 'trash', title: t('common.delete'), onClick: (e) => { e.stopPropagation(); remove(u); } })));
   })));
+}
+
+/** Rappel des rôles prêts à l'emploi, à côté de la liste des comptes. */
+/** Reminder of the ready-made roles, next to the account list. */
+function rolesCard() {
+  const item = (r) => h('div', { class: 'role-item' },
+    h('div', { class: 'role-item-head' }, badge(roleLabel(r), ROLE_BADGE[r])),
+    h('p', { class: 'field-hint' }, t(`users.roleHints.${r}`)));
+  return card({
+    title: t('users.rolesTitle'), description: t('users.rolesDesc'),
+    body: h('div', { class: 'role-list' },
+      ['admin', 'operator', 'viewer'].map(item),
+      h('p', { class: 'field-hint' }, t('users.scopeNote'))),
+  });
 }
 
 async function save(uid, body, okMessage) {
@@ -368,23 +387,33 @@ function oidcCard(cfg, defaultRedirect) {
     });
   }
 
-  return card({
-    body: h('form', { id: 'oidc-form', class: 'form-stack', onSubmit: submit, novalidate: true },
+  // Deux cartes côte à côte, un seul formulaire : le bouton d'enregistrement
+  // de la seconde carte valide aussi les champs de la première.
+  // Two cards side by side, one form: the second card's save button also
+  // submits the first card's fields.
+  const provider = card({
+    title: t('users.oidc.providerTitle'), description: t('users.oidc.providerDesc'),
+    body: h('div', { class: 'form-stack' },
       enabled,
+      field({ label: t('users.oidc.issuer'), hint: t('users.oidc.issuerHint'), control: issuer }),
       h('div', { class: 'form-grid' },
-        field({ label: t('users.oidc.issuer'), hint: t('users.oidc.issuerHint'), control: issuer }),
         field({ label: t('users.oidc.clientId'), control: clientId }),
         field({ label: t('users.oidc.clientSecret'), hint: t('users.oidc.clientSecretHint'), control: secret })),
       h('div', { class: 'field' },
         h('span', { class: 'field-label' }, t('users.oidc.redirect')),
         h('div', { class: 'input-group' }, redirect, copyButton(redirect.value || defaultRedirect)),
-        h('p', { class: 'field-hint' }, t('users.oidc.redirectHint'))),
+        h('p', { class: 'field-hint' }, t('users.oidc.redirectHint')))),
+    foot: [testBtn],
+  });
+
+  const accounts = card({
+    title: t('users.oidc.accountsTitle'), description: t('users.oidc.accountsDesc'),
+    body: h('div', { class: 'form-stack' },
+      autoCreate,
       h('div', { class: 'form-grid' },
         field({ label: t('users.oidc.label'), hint: t('users.oidc.labelHint'), control: label, optional: true }),
         field({ label: t('users.oidc.scopes'), control: scopes }),
-        field({ label: t('users.oidc.usernameClaim'), control: usernameClaim })),
-      autoCreate,
-      h('div', { class: 'form-grid' },
+        field({ label: t('users.oidc.usernameClaim'), control: usernameClaim }),
         field({ label: t('users.oidc.defaultRole'), hint: t('users.oidc.defaultRoleHint'), control: defaultRole }),
         field({ label: t('users.oidc.domains'), hint: t('users.oidc.domainsHint'), control: domains, optional: true }),
         field({ label: t('users.oidc.groupsClaim'), control: groupsClaim })),
@@ -393,6 +422,8 @@ function oidcCard(cfg, defaultRedirect) {
         rows,
         h('div', null, button(t('users.oidc.addGroup'), { size: 'sm', iconName: 'plus', onClick: () => addRow() })),
         h('p', { class: 'field-hint' }, t('users.oidc.groupRolesHint')))),
-    foot: [testBtn, saveBtn],
+    foot: [saveBtn],
   });
+
+  return h('form', { id: 'oidc-form', class: 'settings-form', onSubmit: submit, novalidate: true }, provider, accounts);
 }

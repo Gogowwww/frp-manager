@@ -7,8 +7,8 @@ import { api, apiOk, post } from '../api.js';
 import { can, frpcIds, usedFrpcIds, displayName, waitRunning } from '../store.js';
 import {
   h, icon, button, toast, toastError, openDialog, confirmDialog,
-  field, setFieldError, input, select, secretInput, switchRow, segmented, emptyState,
-  pageHeader, badge, saveBar, callout,
+  field, setFieldError, input, select, selectPill, secretInput, switchRow, segmented, emptyState,
+  pageHeader, sectionHead, badge, saveBar, callout,
 } from '../ui.js';
 import {
   parseToml, composeClientConfig, proxyFromBlock, visitorFromBlock, newProxy, newVisitor,
@@ -79,7 +79,7 @@ export default {
         replaceParams({ iid: S.iid });
         load();
       });
-      actions.push(sel);
+      actions.push(selectPill(t('common.instance'), sel));
     }
     // Export et import TOML de la liste : l'export écrit ce qui est affiché,
     // l'import y ajoute les tunnels du fichier (voir exportToml, importDialog)
@@ -107,13 +107,14 @@ export default {
       !can('config.write') && callout({ type: 'neutral', compact: true, iconName: 'eye', title: t('common.readOnly'), text: t('config.readOnly') }),
       S.els.instanceUser,
       S.els.statusHint,
-      S.els.proxies,
       h('section', null,
-        h('div', { class: 'section-head' },
-          h('div', null,
-            h('h2', { class: 'section-title' }, t('visitors.title')),
-            h('p', { class: 'section-desc' }, t('visitors.description'))),
-          S.iid && can('config.write') && button(t('visitors.add'), { iconName: 'plus', onClick: () => editVisitor(null) })),
+        sectionHead({ title: t('tunnels.portsTitle'), description: t('tunnels.portsDesc') }),
+        S.els.proxies),
+      h('section', null,
+        sectionHead({
+          title: t('visitors.title'), description: t('visitors.description'),
+          actions: [S.iid && can('config.write') && button(t('visitors.add'), { iconName: 'plus', onClick: () => editVisitor(null) })],
+        }),
         S.els.visitors),
       S.els.savebar));
 

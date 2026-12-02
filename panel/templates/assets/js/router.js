@@ -13,7 +13,9 @@ const ALIASES = {
   server: ['dashboard'],
   network: ['dashboard'],
   tunnels: ['ports'],
-  config: ['settings', { s: 'config' }],
+  // Configuration d'une instance : ancienne adresse #/config?iid=…
+  // Instance configuration: former #/config?iid=… address
+  config: ['instance'],
   notifications: ['settings', { s: 'notifications' }],
   updates: ['settings', { s: 'updates' }],
   users: ['settings', { s: 'users' }],

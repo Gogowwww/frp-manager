@@ -1,0 +1,54 @@
+{
+  "version": 2,
+  "skills": {
+    "articulate": {
+      "source": "ghaida/intent",
+      "commit": "1bc00bb55609dbecb3b1fe1a7114487dd0abd867",
+      "sourceType": "github",
+      "skillPath": "skills/articulate/SKILL.md",
+      "computedHash": "dd663514c45d4de0fe6b3c5cd6ae245987d6c2ca432cd414b4d45d8e2e39596e"
+    },
+    "evaluate": {
+      "source": "ghaida/intent",
+      "commit": "1bc00bb55609dbecb3b1fe1a7114487dd0abd867",
+      "sourceType": "github",
+      "skillPath": "skills/evaluate/SKILL.md",
+      "computedHash": "9db1d003893fc6945bacc49178e72598ebf6a56dc81d543aaf7c434b0f2fb1ba"
+    },
+    "fortify": {
+      "source": "ghaida/intent",
+      "commit": "1bc00bb55609dbecb3b1fe1a7114487dd0abd867",
+      "sourceType": "github",
+      "skillPath": "skills/fortify/SKILL.md",
+      "computedHash": "1a180a359d90c2b154f980126f2db063565f29e4dceef019d9796461e4491978"
+    },
+    "impeccable": {
+      "source": "pbakaus/impeccable",
+      "commit": "2fc5e1459efbbf06d92c7306517c286bf12490cf",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/impeccable/SKILL.md",
+      "computedHash": "ba5494cb853df34dc3284176083f954829717c42474107d5d01934b2f43930b4"
+    },
+    "include": {
+      "source": "ghaida/intent",
+      "commit": "1bc00bb55609dbecb3b1fe1a7114487dd0abd867",
+      "sourceType": "github",
+      "skillPath": "skills/include/SKILL.md",
+      "computedHash": "8fc7b76dadfd36a17ee021586a495f5c61695ac163260311d5b6588bed86eaeb"
+    },
+    "intent": {
+      "source": "ghaida/intent",
+      "commit": "1bc00bb55609dbecb3b1fe1a7114487dd0abd867",
+      "sourceType": "github",
+      "skillPath": "skills/intent/SKILL.md",
+      "computedHash": "0fdacb868ee9bc552760ff1d8f92f045368936c96182ac244be7c24325dbb322"
+    },
+    "ui-ux-pro-max": {
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "commit": "11ca2b3bdd555649f278ee348c32a9302b24dcf1",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/ui-ux-pro-max/SKILL.md",
+      "computedHash": "e960cc1c18fed7c3a88e4c2129157e35939e5e039b44b1e8d6b333fafa7653bb"
+    }
+  }
+}

@@ -9,7 +9,7 @@
 import { t, LOCALES, PREVIEW_LOCALES, getLocale, setLocale } from '../i18n.js';
 import { api, apiOk } from '../api.js';
 import { store, can } from '../store.js';
-import { hrefFor, replaceParams } from '../router.js';
+import { hrefFor, navigate, replaceParams } from '../router.js';
 import {
   h, icon, button, busy, toast, toastResult, toastError, field, setFieldError, input, select, secretInput,
   segmented, callout, pageHeader, card, switchRow, badge, openDialog, confirmDialog, promptDialog,
@@ -19,7 +19,6 @@ import { getThemePref, setThemePref } from '../theme.js';
 import notifications from './notifications.js';
 import updates from './updates.js';
 import { users, sso } from './users.js';
-import config from './config.js';
 import { importCertDialog, acmeCertDialog } from '../certs.js';
 
 const PASSWORD_MIN = 12;
@@ -121,7 +120,7 @@ function ownerCard() {
     body: h('form', { id: 'security-form', class: 'form-stack', onSubmit: submit, novalidate: true },
       state,
       h('div', { class: 'form-grid' },
-        field({ label: t('settings.security.username'), control: username }),
+        h('div', { class: 'form-span-2' }, field({ label: t('settings.security.username'), control: username })),
         field({ label: t('settings.security.newPassword'), hint: t('settings.security.passwordHint'), control: pass }),
         field({ label: t('settings.security.confirm'), control: confirm }))),
     foot: [saveBtn],
@@ -157,7 +156,7 @@ function passwordCard() {
     title: t('settings.account.password'),
     body: h('form', { id: 'account-form', class: 'form-stack', onSubmit: submit, novalidate: true },
       h('div', { class: 'form-grid' },
-        field({ label: t('settings.account.current'), control: current }),
+        h('div', { class: 'form-span-2' }, field({ label: t('settings.account.current'), control: current })),
         field({ label: t('settings.security.newPassword'), hint: t('settings.security.passwordHint'), control: pass }),
         field({ label: t('settings.security.confirm'), control: confirm }))),
     foot: [saveBtn],
@@ -271,7 +270,7 @@ function passkeysCard() {
 
   load();
   return card({
-    title: t('settings.passkeys.title'), description: t('settings.passkeys.desc'),
+    title: t('settings.passkeys.title'), description: t('settings.passkeys.desc'), cls: 'settings-wide',
     body: [reason && callout({ type: 'neutral', compact: true, iconName: 'info', text: t(`settings.passkeys.unavailable.${reason}`) }), list],
     foot: [addBtn],
   });
@@ -352,12 +351,32 @@ function sessionsCard() {
 
   load();
   return card({
-    title: t('settings.account.sessions'), description: t('settings.account.sessionsDesc'),
+    title: t('settings.account.sessions'), description: t('settings.account.sessionsDesc'), cls: 'settings-wide',
     body: list, foot: [closeBtn],
   });
 }
 
 // ── Apparence ──────────────────────────────────────────────────────────────
+
+// Thème et langue : deux cartes pleine largeur, avec un aperçu du thème et
+// une liste de langues lisible d'un coup d'œil (pas un menu déroulant).
+// Theme and language: two full-width cards, with a theme preview and a
+// language list readable at a glance (not a dropdown).
+const THEMES = [
+  { value: 'auto', label: 'themeAuto', desc: 'themeAutoDesc', iconName: 'monitor' },
+  { value: 'light', label: 'themeLight', desc: 'themeLightDesc', iconName: 'sun' },
+  { value: 'dark', label: 'themeDark', desc: 'themeDarkDesc', iconName: 'moon' },
+];
+
+/** Miniature de l'interface pour un thème : barre latérale, en-tête et carte. */
+function themePreview(value) {
+  return h('div', { class: `theme-shot is-${value}`, 'aria-hidden': 'true' },
+    h('div', { class: 'theme-shot-side' }, h('span'), h('span'), h('span'), h('span')),
+    h('div', { class: 'theme-shot-main' },
+      h('div', { class: 'theme-shot-bar' }),
+      h('div', { class: 'theme-shot-card' }),
+      h('div', { class: 'theme-shot-row' }, h('span'), h('span'))));
+}
 
 const appearance = {
   id: 'appearance',
@@ -365,24 +384,44 @@ const appearance = {
   title: () => t('settings.prefs.title'),
   description: () => t('settings.prefs.desc'),
   mount(host) {
-    const theme = segmented([
-      { value: 'auto', label: t('settings.prefs.themeAuto'), icon: 'monitor' },
-      { value: 'light', label: t('settings.prefs.themeLight'), icon: 'sun' },
-      { value: 'dark', label: t('settings.prefs.themeDark'), icon: 'moon' },
-    ], getThemePref(), setThemePref, { label: t('settings.prefs.theme') });
+    const themeButtons = [];
+    const themeGrid = h('div', { class: 'theme-grid' }, THEMES.map((opt) => {
+      const btn = h('button', {
+        type: 'button', class: 'theme-option', 'aria-pressed': String(getThemePref() === opt.value),
+        onClick: () => { setThemePref(opt.value); syncTheme(); },
+      },
+      themePreview(opt.value),
+      h('span', { class: 'theme-option-head' },
+        icon(opt.iconName), h('span', null, t(`settings.prefs.${opt.label}`)),
+        h('span', { class: 'theme-option-check' }, icon('check-circle'))),
+      h('span', { class: 'theme-option-desc' }, t(`settings.prefs.${opt.desc}`)));
+      themeButtons.push([opt.value, btn]);
+      return btn;
+    }));
+    function syncTheme() { themeButtons.forEach(([value, btn]) => btn.setAttribute('aria-pressed', String(getThemePref() === value))); }
 
     const codes = Object.keys(LOCALES);
-    const langLabel = (c) => (PREVIEW_LOCALES.has(c) ? `${LOCALES[c]} (${t('settings.prefs.preview')})` : LOCALES[c]);
-    const lang = select(codes.map((c) => ({ value: c, label: langLabel(c) })), getLocale(), { class: 'select select-inline' });
-    lang.disabled = codes.length < 2;
-    lang.addEventListener('change', () => setLocale(lang.value));
+    const languageDisabled = codes.length < 2;
+    const langGrid = h('div', { class: 'lang-grid' }, codes.map((code) => h('button', {
+      type: 'button', class: 'lang-option', 'aria-pressed': String(getLocale() === code),
+      disabled: languageDisabled, onClick: () => setLocale(code),
+    },
+    h('span', { class: 'lang-code mono' }, code.toUpperCase()),
+    h('span', { class: 'lang-name' }, LOCALES[code]),
+    PREVIEW_LOCALES.has(code) ? badge(t('settings.prefs.preview'), 'info') : null,
+    h('span', { class: 'lang-check' }, icon('check-circle')))));
+    const langHint = languageDisabled ? t('settings.prefs.languageSoon')
+      : PREVIEW_LOCALES.has(getLocale()) ? t('settings.prefs.languagePreview') : null;
 
-    host.append(card({
-      body: h('div', { class: 'form-grid-2' },
-        h('div', { class: 'field' }, h('span', { class: 'field-label' }, t('settings.prefs.theme')), theme),
-        field({ label: t('settings.prefs.language'), hint: codes.length < 2 ? t('settings.prefs.languageSoon')
-          : PREVIEW_LOCALES.has(getLocale()) ? t('settings.prefs.languagePreview') : null, control: lang })),
-    }));
+    host.append(
+      card({
+        title: t('settings.prefs.themeTitle'), description: t('settings.prefs.themeDesc'),
+        body: themeGrid,
+      }),
+      card({
+        title: t('settings.prefs.languageTitle'), description: t('settings.prefs.languageDesc'), cls: 'card-center',
+        body: h('div', { class: 'form-stack' }, langGrid, langHint && h('p', { class: 'field-hint' }, langHint)),
+      }));
   },
 };
 
@@ -438,7 +477,7 @@ function listenCard(cfg) {
   }
 
   return card({
-    title: t('settings.network.listenTitle'), description: t('settings.network.listenDesc'),
+    title: t('settings.network.listenTitle'), description: t('settings.network.listenDesc'), cls: 'settings-wide',
     body: h('form', { id: 'network-form', class: 'form-stack', onSubmit: submit, novalidate: true },
       h('div', { class: 'form-grid' },
         field({ label: t('settings.network.host'),
@@ -486,7 +525,7 @@ function siteCertsCard({ onChange } = {}) {
     const rows = certs.map((c) => {
       const soon = !c.expired && c.expires_in_days <= 30;
       return h('div', { class: 'form-stack', style: { padding: '10px 0', borderTop: '1px solid rgba(128,128,128,.25)' } },
-        h('div', { class: 'row-actions' },
+        h('div', { class: 'row-actions cert-row-head' },
           h('strong', { class: 'mono' }, (c.domains || []).join(', ') || c.id),
           c.expired ? badge(t('settings.network.siteCertExpired'), 'danger')
             : soon ? badge(t('settings.network.siteCertExpires', { days: c.expires_in_days }), 'warn')
@@ -534,50 +573,9 @@ function siteCertsCard({ onChange } = {}) {
   });
 }
 
-// HSTS du panel, et adresses des proxys dont les en-têtes X-Forwarded-For /
-// X-Forwarded-Proto sont crus : carte de la section Proxy inverse HTTPS.
-// The panel's HSTS, and the proxies whose X-Forwarded-For / X-Forwarded-Proto
-// headers are trusted: a card of the HTTPS reverse proxy section.
-function httpsCard(cfg) {
-  const proxies = input({ value: cfg.trusted_proxies || '', mono: true, placeholder: '10.0.0.0/8, 192.168.1.10' });
-  const saveBtn = button(t('common.save'), { variant: 'primary', type: 'submit', form: 'https-form' });
-
-  async function submit(e) {
-    e.preventDefault();
-    await busy(saveBtn, async () => {
-      try {
-        const d = await api('/api/manager/config', { method: 'POST', body: { trusted_proxies: proxies.value.trim() } });
-        if (d.ok) toast(t('settings.network.saved'), 'success');
-        else toastResult(d);
-      } catch (err) { toastError(err); }
-    });
-  }
-
-  return card({
-    title: t('settings.network.httpsTitle'), description: t('settings.network.httpsDesc'),
-    body: h('div', { class: 'form-stack' },
-      switchRow({
-        label: t('settings.network.hsts'),
-        description: t('settings.network.hstsDesc'),
-        checked: cfg.hsts === true,
-        onChange: async (checked) => {
-          try {
-            const d = await api('/api/manager/config', { method: 'POST', body: { hsts: checked } });
-            if (d.ok) toast(t('settings.network.saved'), 'success');
-            else toastResult(d);
-          } catch (err) { toastError(err); }
-        },
-      }),
-      h('form', { id: 'https-form', class: 'form-stack', onSubmit: submit, novalidate: true },
-        field({ label: t('settings.network.proxies'), hint: t('settings.network.proxiesHint'), tomlKey: 'trusted_proxies', control: proxies })),
-      callout({ type: 'neutral', compact: true, text: t('settings.network.proxiesNote') })),
-    foot: [saveBtn],
-  });
-}
-
 function downloadsCard(cfg) {
   return card({
-    title: t('settings.network.downloadsTitle'),
+    title: t('settings.network.downloadsTitle'), cls: 'card-center',
     body: switchRow({
       label: t('settings.network.mirrors'),
       description: t('settings.network.mirrorsDesc'),
@@ -641,12 +639,12 @@ const httpsProxy = {
     }
     // Le certificat se choisit parmi ceux listés juste en dessous : chaque
     // rechargement de la liste rafraîchit le sélecteur sans perdre un choix en
-    // cours. HSTS et proxys de confiance du panel se règlent ici aussi.
+    // cours. HSTS et proxys de confiance du panel sont dans « Accès au panel ».
     // The certificate is picked among the ones listed just below: each reload
     // of the list refreshes the picker without losing an in-progress choice.
-    // The panel's HSTS and trusted proxies are set here as well.
+    // The panel's HSTS and trusted proxies are in "Panel access".
     const proxy = httpsProxyCard(cfg);
-    host.append(proxy.el, siteCertsCard({ onChange: proxy.setCerts }), httpsCard(cfg));
+    host.append(proxy.el, siteCertsCard({ onChange: proxy.setCerts }));
   },
 };
 
@@ -699,6 +697,11 @@ function httpsProxyCard(cfg) {
     { value: 'https2https', label: t('tunnels.fields.certModeHttps') },
   ], cfg.https_proxy_cert_mode === 'https2https' ? 'https2https' : 'https2http', () => {},
   { label: t('settings.httpsProxy.mode') });
+  // Carte à moitié de largeur : deux options de même taille, texte sur deux
+  // lignes si besoin, plutôt qu'un contrôle coupé.
+  // Half-width card: two equally sized options, text wrapping if needed,
+  // instead of a broken-looking control.
+  mode.classList.add('segmented-wide');
   const saveBtn = button(t('common.save'), { variant: 'primary', type: 'submit', form: 'https-proxy-form' });
 
   async function submit(e) {
@@ -721,10 +724,16 @@ function httpsProxyCard(cfg) {
 
 // ── Page ───────────────────────────────────────────────────────────────────
 
+// Réglages = ce qui appartient au compte et au panel. La configuration d'une
+// instance frp a sa page (#/instance?iid=…) et le proxy inverse HTTPS concerne
+// les tunnels, pas le panel.
+// Settings = what belongs to the account and the panel. An frp instance
+// configuration has its own page (#/instance?iid=…) and the HTTPS reverse proxy
+// concerns tunnels, not the panel.
 const GROUPS = [
   ['personal', [account, appearance]],
-  ['frp', [config, httpsProxy]],
-  ['access', [access, users, sso]],
+  ['panel', [access, users, sso]],
+  ['tunnels', [httpsProxy]],
   ['system', [notifications, updates]],
 ];
 
@@ -736,6 +745,11 @@ export default {
   title: () => t('nav.settings'),
 
   async mount(view, params = {}) {
+    // Ancienne adresse #/settings?s=config : la configuration d'une instance a
+    // désormais sa page.
+    // Former #/settings?s=config address: instance configuration now has its
+    // own page.
+    if (params.s === 'config') { navigate('instance', params.iid ? { iid: params.iid } : {}); return; }
     const groups = GROUPS
       .map(([id, list]) => [id, list.filter((s) => !s.visible || s.visible())])
       .filter(([, list]) => list.length);
@@ -744,35 +758,41 @@ export default {
     // Section absente ou interdite à ce compte : l'adresse suit la section ouverte
     if (params.s && params.s !== section.id) replaceParams({ s: section.id });
 
-    // Menu des sections ; pastille sur Mises à jour quand une version sort
+    // Menu vertical des sections à gauche ; pastille sur Mises à jour quand
+    // une version sort.
+    // Vertical section menu on the left; a dot on Updates when a version is
+    // out.
     const dots = new Map();
     const nav = h('nav', { class: 'settings-nav', 'aria-label': t('settings.sections') },
-      groups.map(([id, list]) => h('div', { class: 'settings-nav-group' },
-        h('div', { class: 'settings-nav-title' }, t(`settings.groups.${id}`)),
-        list.map((s) => {
-          const dot = s.badge ? h('span', { class: 'nav-badge', title: t('nav.updateAvailable'), hidden: !s.badge() }) : null;
-          if (dot) dots.set(s, dot);
-          return h('a', {
-            class: 'settings-nav-link', href: hrefFor('settings', { s: s.id }),
-            'aria-current': s === section ? 'page' : null,
-          }, icon(s.icon), h('span', null, s.title()), dot);
-        }))));
+      sections.map((s) => {
+        const dot = s.badge ? h('span', { class: 'nav-badge', title: t('nav.updateAvailable'), hidden: !s.badge() }) : null;
+        if (dot) dots.set(s, dot);
+        return h('a', {
+          class: 'settings-nav-item', href: hrefFor('settings', { s: s.id }),
+          'aria-current': s === section ? 'page' : null,
+        }, icon(s.icon), h('span', { class: 'settings-nav-label' }, s.title()), dot);
+      }));
     unsubscribe = store.subscribe(() => dots.forEach((dot, s) => { dot.hidden = !s.badge(); }));
 
     const actions = h('div', { class: 'page-actions' }, section.actions ? section.actions() : []);
     const body = h('div', { class: 'settings-body' });
+    // Un titre de section visible donne son contexte au bouton d'action
+    // (« Ajouter un compte » ne se retrouve plus seul au-dessus du vide).
+    // A visible section heading gives the action button its context ("Add an
+    // account" no longer sits alone above an empty area).
     const pane = h('section', { class: 'settings-pane', 'aria-labelledby': 'settings-pane-title' },
-      h('header', { class: 'settings-pane-head' },
-        h('div', null,
+      h('div', { class: 'settings-pane-head' },
+        h('div', { class: 'settings-pane-head-main' },
           h('h2', { class: 'settings-pane-title', id: 'settings-pane-title' }, section.title()),
           h('p', { class: 'settings-pane-desc' }, section.description())),
-        actions),
+        actions.childElementCount ? actions : null),
       body);
 
     view.append(h('div', { class: 'page' },
       pageHeader({ title: t('settings.title'), description: t('settings.description') }),
       h('div', { class: 'settings-layout' }, nav, pane)));
-    // Sur mobile, la section ouverte reste visible dans la rangée défilante
+    // Sur mobile, la section ouverte reste visible dans la rangée défilante.
+    // On mobile, the open section stays visible in the scrolling row.
     nav.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 
     active = section;

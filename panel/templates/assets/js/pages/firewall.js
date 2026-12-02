@@ -6,7 +6,7 @@ import { t } from '../i18n.js';
 import { api, apiOk } from '../api.js';
 import {
   h, icon, button, busy, toast, toastResult, toastError, openDialog, confirmDialog,
-  field, input, select, switchControl, switchRow, segmented, callout, emptyState, pageHeader, card, badge, saveBar, copyButton,
+  field, input, select, selectPill, switchControl, switchRow, segmented, callout, emptyState, pageHeader, badge, saveBar, copyButton,
 } from '../ui.js';
 
 const POLL_MS = 5000;          // repli sans WebSocket
@@ -147,7 +147,7 @@ function frpsPicker() {
     if (S.els.testOut) S.els.testOut.replaceChildren();
     render();
   });
-  return [sel];
+  return [selectPill(t('firewall.frpsLabel'), sel)];
 }
 
 function build() {
@@ -190,16 +190,18 @@ function build() {
     return;
   }
 
-  S.els.status = h('div', { class: 'card' });
+  S.els.status = h('section', { class: 'card fw-hero-card' });
   S.els.rules = h('div', { class: 'card' });
   S.els.ports = h('div', { class: 'card' });
   S.els.savebar = saveBar({ onDiscard: discard, onSave: save, saveLabel: t('firewall.apply') });
 
   root.replaceChildren(
     head,
-    // État et test d'adresse côte à côte, règles et tableaux en pleine largeur
-    h('div', { class: 'grid-2 card-pair' }, S.els.status, testSection()),
-    vhostCard(),
+    // Résumé d'abord, puis les règles qui décident, les ports concernés et
+    // enfin les outils avancés, repliés.
+    // Summary first, then the rules that decide, the ports concerned and
+    // finally the advanced tools, collapsed.
+    S.els.status,
     h('section', null,
       h('div', { class: 'section-head' },
         h('div', null,
@@ -215,6 +217,7 @@ function build() {
           h('h2', { class: 'section-title' }, t('firewall.portsTitle')),
           h('p', { class: 'section-desc' }, t('firewall.portsDesc')))),
       S.els.ports),
+    advancedSection(),
     blockedSection(),
     S.els.savebar);
   render();
@@ -231,19 +234,29 @@ function render() {
 
 function renderStatus() {
   const d = S.data;
-  const activeRules = S.rules.filter((r) => r.enabled && shownRule(r)).length;
+  const shown = S.rules.filter(shownRule);
+  const activeRules = shown.filter((r) => r.enabled).length;
+  // Ports réellement couverts par une règle active : le chiffre qui compte.
+  // Ports actually covered by an active rule: the number that matters.
+  const protectedPorts = S.enabled
+    ? d.ports.filter((p) => shown.some((r) => r.enabled && ruleCovers(r, p))).length : 0;
   let state;
   if (isDirty()) state = badge(t('firewall.state.pending'), 'warn');
   else if (S.enabled && d.active) state = badge(t('firewall.state.on', { count: activeRules }), 'success');
   else if (S.enabled) state = badge(t('firewall.state.idle'), 'info');
   else state = badge(t('firewall.state.off'));
 
-  const master = switchRow({
-    label: t('firewall.enable'),
-    description: t(S.enabled ? 'firewall.enableHintOn' : 'firewall.enableHint'),
-    checked: S.enabled,
-    onChange: (on) => { S.enabled = on; render(); },
-  });
+  const summary = isDirty() ? t('firewall.heroPending')
+    : !S.enabled ? t('firewall.heroOff')
+      : !activeRules ? t('firewall.heroIdle')
+        : t('firewall.heroOn', { count: activeRules });
+
+  const master = h('div', { class: 'fw-master' },
+    switchControl({
+      checked: S.enabled, label: t('firewall.enable'),
+      onChange: (on) => { S.enabled = on; render(); },
+    }),
+    h('span', null, t('firewall.enable')));
 
   const you = [];
   if (d.client_ip) {
@@ -256,8 +269,24 @@ function renderStatus() {
   }
 
   S.els.status.replaceChildren(
-    h('div', { class: 'card-head' }, h('h2', { class: 'card-title' }, icon('shield'), t('firewall.statusTitle')), state),
-    h('div', { class: 'card-body form-stack' }, master, ...you));
+    h('div', { class: 'fw-hero' },
+      h('div', { class: 'fw-hero-icon' }, icon('shield')),
+      h('div', { class: 'fw-hero-text' },
+        h('div', { class: 'fw-hero-title-row' },
+          h('h2', { class: 'fw-hero-title' }, t('firewall.heroTitle')), state),
+        h('p', { class: 'fw-hero-desc' }, summary),
+        ...you),
+      h('div', { class: 'fw-hero-side' },
+        master,
+        h('div', { class: 'fw-stats' },
+          h('div', { class: 'fw-stat' }, h('b', null, String(activeRules)), t('firewall.statRules', { count: activeRules })),
+          h('div', { class: 'fw-stat' }, h('b', null, String(protectedPorts)), t('firewall.statPorts', { count: protectedPorts }))))),
+    h('div', { class: 'fw-guide' },
+      [1, 2, 3].map((n) => h('div', { class: 'fw-guide-step' },
+        h('span', { class: 'fw-guide-num' }, String(n)),
+        h('div', null,
+          h('div', { class: 'fw-guide-title' }, t(`firewall.guide${n}Title`)),
+          h('p', { class: 'fw-guide-desc' }, t(`firewall.guide${n}Desc`)))))));
 }
 
 function portText(p) {
@@ -309,8 +338,8 @@ function renderRules() {
       dataset: { state: state ? t(`common.state.${state}`) : '' },
       tabindex: '0', onClick: open, onKeydown: (e) => { if (e.key === 'Enter') open(); },
     },
-    h('div', { class: 'row-name' }, h('span', null, ruleTitle(rule)),
-      badge(t(`firewall.mode.${rule.mode}`), rule.mode === 'allow' ? 'success' : 'danger'),
+            h('div', { class: 'row-name' }, h('span', null, ruleTitle(rule)),
+          badge(t(`firewall.ruleBadge.${rule.mode}`), rule.mode === 'allow' ? 'success' : 'danger'),
       orphan(rule) ? badge(t('firewall.orphanBadge', { frps: rule.frps }), 'warn', {
         class: 'badge badge-warn fw-orphan', title: `${t('firewall.orphanBadge', { frps: rule.frps })}\n${t('firewall.orphanHint')}`,
       }) : null),
@@ -385,7 +414,7 @@ function renderPorts() {
           p.kind === 'proxy' ? badge(t(p.online ? 'firewall.online' : 'firewall.offline'), p.online ? 'success' : '', { style: { marginLeft: '8px' } }) : null),
         h('td', null, labels.length
           ? h('span', { class: 'fw-filtered' }, icon('shield'), labels.join(', '))
-          : h('span', { class: 'muted' }, t('firewall.openToAll'))));
+          : h('span', { class: 'fw-access-open' }, icon('globe'), t('firewall.openToAll'))));
     })))));
 }
 
@@ -395,7 +424,7 @@ let renderVhost = () => {};
 
 /** Liste des adresses autorisées sur les ports HTTP/HTTPS (vhost) de frps.
  *  Allowed addresses on the frps HTTP/HTTPS (vhost) ports. */
-function vhostCard() {
+function vhostBody() {
   const area = h('textarea', {
     class: 'input input-mono fw-textarea', rows: 4, spellcheck: 'false',
     placeholder: '203.0.113.4\n192.168.1.0/24', 'aria-label': t('firewall.vhost.label'),
@@ -416,18 +445,40 @@ function vhostCard() {
   };
   renderVhost();
 
-  return card({
-    title: t('firewall.vhost.title'), description: t('firewall.vhost.desc'),
-    body: h('div', { class: 'form-stack' },
-      field({ label: t('firewall.vhost.label'), hint: t('firewall.vhost.hint'), control: area }),
-      note,
-      h('p', { class: 'field-hint' }, t('firewall.vhost.note'))),
-  });
+  return h('div', { class: 'form-stack' },
+    field({ label: t('firewall.vhost.label'), hint: t('firewall.vhost.hint'), control: area }),
+    note,
+    h('p', { class: 'field-hint' }, t('firewall.vhost.note')));
+}
+
+// Les deux outils techniques (tester une adresse, autoriser des sites HTTP/HTTPS)
+// restent disponibles mais repliés : la page se lit d'abord de haut en bas.
+// The two technical tools (test an address, allow HTTP/HTTPS sites) stay
+// available but collapsed: the page reads top to bottom first.
+function advancedSection() {
+  return h('section', { class: 'fw-advanced' },
+    h('div', { class: 'section-head' },
+      h('div', null,
+        h('h2', { class: 'section-title' }, t('firewall.advancedTitle')),
+        h('p', { class: 'section-desc' }, t('firewall.advancedDesc')))),
+    h('div', { class: 'card' },
+      h('details', { class: 'disclosure' },
+        h('summary', null, icon('chevron-down'),
+          h('div', { class: 'disclosure-text' },
+            h('span', { class: 'disclosure-title' }, t('firewall.testTitle')),
+            h('span', { class: 'disclosure-desc' }, t('firewall.testDesc')))),
+        h('div', { class: 'disclosure-body fw-advanced-body' }, testTool())),
+      h('details', { class: 'disclosure' },
+        h('summary', null, icon('chevron-down'),
+          h('div', { class: 'disclosure-text' },
+            h('span', { class: 'disclosure-title' }, t('firewall.vhost.title')),
+            h('span', { class: 'disclosure-desc' }, t('firewall.vhost.desc')))),
+        h('div', { class: 'disclosure-body fw-advanced-body' }, vhostBody()))));
 }
 
 // ── Tester une adresse ─────────────────────────────────────────────────────
 
-function testSection() {
+function testTool() {
   const ip = input({ value: S.data.client_ip || '', placeholder: '203.0.113.4', mono: true, 'aria-label': t('firewall.testLabel') });
   const out = h('div', { class: 'fw-test-out' });
   S.els.testOut = out;
@@ -448,12 +499,9 @@ function testSection() {
     } catch (err) { toastError(err); }
   };
   const btn = button(t('firewall.test'), { type: 'submit', form: 'fw-test' });
-  return card({
-    title: t('firewall.testTitle'), description: t('firewall.testDesc'),
-    body: h('div', { class: 'form-stack' },
-      h('form', { id: 'fw-test', class: 'fw-test-form', onSubmit: (e) => busy(btn, () => run(e)) }, ip, btn),
-      out),
-  });
+  return h('div', { class: 'form-stack' },
+    h('form', { id: 'fw-test', class: 'fw-test-form', onSubmit: (e) => busy(btn, () => run(e)) }, ip, btn),
+    out);
 }
 
 // ── Connexions bloquées ────────────────────────────────────────────────────
