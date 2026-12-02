@@ -1,18 +1,19 @@
 // ── Clients : les frpc connectés à un frps, et les ports qu'ils hébergent ──
-// Une ligne par client : nom d'utilisateur frp, adresse, version, état, et les
-// ports publics de ses tunnels. Rafraîchi toutes les dix secondes.
+// Une ligne par client : nom d'utilisateur frp, adresse, version, état, ports
+// publics, trafic du jour et connexions actives. Rafraîchi toutes les dix
+// secondes.
 
-import { t } from '../i18n.js';
+import { t, getLocale } from '../i18n.js';
 import { api } from '../api.js';
 import { instanceIds, displayName, can } from '../store.js';
 import {
-  h, button, busy, select, badge, emptyState, pageHeader, card, callout, toast, toastError,
+  h, icon, button, busy, select, badge, emptyState, pageHeader, card, callout, toast, toastError,
 } from '../ui.js';
 
 const FRPS_KEY = 'frpm.clients.frps';
 const POLL_MS = 10000;
 
-const S = { iid: '', timer: null, els: {} };
+const S = { iid: '', timer: null, els: {}, expanded: new Set() };
 
 /** Nom lisible d'un client : son utilisateur frp, sinon son hôte, sinon son identifiant. */
 function clientName(c) {
@@ -27,6 +28,73 @@ function ago(seconds) {
   if (seconds < 3600) return t('clients.ago.m', { n: Math.floor(seconds / 60) });
   if (seconds < 86400) return t('clients.ago.h', { n: Math.floor(seconds / 3600) });
   return t('clients.ago.d', { n: Math.floor(seconds / 86400) });
+}
+
+/** Octets → « 12,4 Mo » ; base 1000, comme les compteurs de frps.
+ *  Bytes → "12.4 MB"; base 1000, like frps counters. */
+function formatBytes(value) {
+  const units = ['b', 'kb', 'mb', 'gb', 'tb'];
+  let v = Number(value);
+  if (!Number.isFinite(v) || v < 0) v = 0;
+  let i = 0;
+  while (v >= 1000 && i < units.length - 1) { v /= 1000; i += 1; }
+  const digits = i === 0 ? 0 : v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  const number = new Intl.NumberFormat(getLocale(), { maximumFractionDigits: digits }).format(v);
+  return `${number} ${t(`clients.units.${units[i]}`)}`;
+}
+
+const connectionsText = (count) => t('clients.connections', { count: Number(count) || 0 });
+
+/** Une ligne « ↓ 12,4 Mo » avec son libellé accessible.
+ *  A "↓ 12.4 MB" line with its accessible label. */
+function trafficLine(iconName, value, label, up = false) {
+  return h('span', { class: `client-traffic-line${up ? ' is-up' : ''}`, title: label },
+    icon(iconName), h('span', null, formatBytes(value)));
+}
+
+/** Stats du jour : trafic reçu/envoyé et connexions actives du client.
+ *  Daily stats: traffic received/sent and active connections of the client. */
+function trafficCell(c) {
+  return h('td', { class: 'client-traffic-cell', 'data-label': t('clients.col.traffic') },
+    h('div', { class: 'client-traffic' },
+      trafficLine('download', c.todayIn, t('clients.received')),
+      trafficLine('upload', c.todayOut, t('clients.sent'), true),
+      h('span', { class: 'client-conns' }, connectionsText(c.connections))));
+}
+
+/** Détail du trafic de chaque tunnel du client.
+ *  Traffic details for each of the client's tunnels. */
+function tunnelDetails(c) {
+  const ports = c.ports || [];
+  if (!ports.length) return null;
+  return h('div', { class: 'client-tunnels' },
+    h('div', { class: 'client-tunnels-title' }, t('clients.tunnelTraffic')),
+    ports.map((p) => h('div', { class: 'client-tunnel' },
+      h('div', { class: 'client-tunnel-name' },
+        h('span', { class: 'mono' }, p.name),
+        badge(p.type),
+        p.where ? h('span', { class: 'muted mono' }, p.where) : null),
+      h('div', { class: 'client-tunnel-stats' },
+        trafficLine('download', p.todayIn, t('clients.received')),
+        trafficLine('upload', p.todayOut, t('clients.sent'), true),
+        h('span', { class: 'client-conns' }, connectionsText(p.connections))))));
+}
+
+/** Bouton qui ouvre le détail des tunnels sous la ligne du client.
+ *  Button that opens the tunnel details under the client row. */
+function detailToggle(key, detail, expanded) {
+  const btn = h('button', {
+    type: 'button', class: `client-detail-toggle${expanded ? ' is-open' : ''}`,
+    'aria-expanded': expanded ? 'true' : 'false', 'aria-controls': detail.id,
+    onClick: () => {
+      const open = !S.expanded.has(key);
+      if (open) S.expanded.add(key); else S.expanded.delete(key);
+      detail.hidden = !open;
+      btn.classList.toggle('is-open', open);
+      btn.setAttribute('aria-expanded', String(open));
+    },
+  }, icon('chevron-down'), t('clients.tunnelDetail'));
+  return btn;
 }
 
 function stateBadge(c) {
@@ -57,29 +125,44 @@ function table(frps) {
   }
   const now = Date.now() / 1000;
   const online = clients.filter((c) => c.online).length;
-  const head = ['client', 'address', 'version', 'ports', 'last'].map((key) => h('th', null, t(`clients.col.${key}`)));
+  const head = ['client', 'address', 'version', 'ports', 'traffic', 'last'].map((key) => h('th', null, t(`clients.col.${key}`)));
 
-  const row = (c) => {
+  const row = (c, index) => {
     const name = clientName(c);
     const last = c.lastConnected
-      ? h('td', { class: 'muted', title: new Date(c.lastConnected * 1000).toLocaleString() }, ago(Math.round(now - c.lastConnected)))
-      : h('td', { class: 'muted' }, '—');
-    return h('tr', null,
-      h('td', null,
+      ? h('td', {
+        class: 'client-last-cell muted', 'data-label': t('clients.col.last'),
+        title: new Date(c.lastConnected * 1000).toLocaleString(),
+      }, ago(Math.round(now - c.lastConnected)))
+      : h('td', { class: 'client-last-cell muted', 'data-label': t('clients.col.last') }, '—');
+    const key = [S.iid, c.clientID, c.user, c.ip, c.hostname].filter(Boolean).join('\u0000');
+    const expanded = S.expanded.has(key);
+    const details = tunnelDetails(c);
+    const detailId = `client-detail-${index}`;
+    const detail = details
+      ? h('tr', { class: 'client-detail-row', id: detailId, hidden: !expanded },
+        h('td', { colspan: '6' }, details))
+      : null;
+    const main = h('tr', { class: 'client-row' },
+      h('td', { class: 'client-cell' },
         h('div', { class: 'client-name' }, name),
         // L'identifiant et l'hôte en second : sauf s'ils ont servi de nom
         // Identifier and host underneath: unless they were used as the name
         h('div', { class: 'client-id' },
           c.clientID && c.clientID !== name ? h('span', { class: 'mono', title: c.clientID }, shortID(c.clientID)) : '',
           c.hostname && c.hostname !== name ? h('span', { class: 'muted' }, ` · ${c.hostname}`) : '')),
-      h('td', null,
+      h('td', { class: 'client-address-cell', 'data-label': t('clients.col.address') },
         h('span', { class: 'mono' }, c.ip || '—'),
         h('div', null, stateBadge(c))),
-      h('td', null,
+      h('td', { class: 'client-version-cell', 'data-label': t('clients.col.version') },
         c.version ? h('span', { class: 'mono' }, `v${c.version}`) : h('span', { class: 'muted' }, '—'),
         c.protocol ? h('div', null, badge(t('clients.protocol', { protocol: c.protocol }))) : ''),
-      h('td', null, portsCell(c)),
+      h('td', { class: 'client-ports-cell', 'data-label': t('clients.col.ports') },
+        h('div', { class: 'client-ports-wrap' }, portsCell(c),
+          detail ? detailToggle(key, detail, expanded) : null)),
+      trafficCell(c),
       last);
+    return detail ? [main, detail] : main;
   };
 
   return h('section', { class: 'card' },
@@ -87,10 +170,10 @@ function table(frps) {
       h('div', null,
         h('h2', { class: 'card-title' }, t('clients.list')),
         h('p', { class: 'card-desc' }, t('clients.countLine', { online, total: clients.length })))),
-    h('div', { class: 'fw-table-wrap' },
+    h('div', { class: 'fw-table-wrap client-table-wrap' },
       h('table', { class: 'fw-table client-table' },
         h('thead', null, h('tr', null, head)),
-        h('tbody', null, clients.map(row)))));
+        h('tbody', null, clients.map((c, i) => row(c, i))))));
 }
 
 function body(frps) {
@@ -126,6 +209,7 @@ export default {
     let stored = '';
     try { stored = localStorage.getItem(FRPS_KEY) || ''; } catch { /* ignoré */ }
     S.iid = ids.includes(params.iid) ? params.iid : (ids.includes(stored) ? stored : ids[0] || '');
+    S.expanded.clear();
 
     if (!ids.length) {
       view.append(h('div', { class: 'page' },
@@ -139,6 +223,7 @@ export default {
     });
     instSel.addEventListener('change', () => {
       S.iid = instSel.value;
+      S.expanded.clear();
       try { localStorage.setItem(FRPS_KEY, S.iid); } catch { /* ignoré */ }
       render();
       load();
@@ -161,6 +246,7 @@ export default {
   unmount() {
     clearInterval(S.timer);
     S.timer = null;
+    S.expanded.clear();
     S.els = {};
   },
 };

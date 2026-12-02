@@ -382,10 +382,16 @@ export default {
 
   clients: {
     title: '客户端',
-    description: '连接到此 frps 服务器的 frpc，以及各自托管的端口。',
+    description: '连接到此 frps 服务器的 frpc、各自托管的端口以及今日流量。',
     list: '连接',
     countLine: '{online} / {total} 在线',
-    col: { client: '客户端', address: '地址', version: '版本', ports: '托管端口', last: '最近连接' },
+    col: { client: '客户端', address: '地址', version: '版本', ports: '托管端口', traffic: '今日流量', last: '最近连接' },
+    received: '今日接收',
+    sent: '今日发送',
+    tunnelDetail: '隧道详情',
+    tunnelTraffic: '各隧道流量',
+    connections: { one: '{count} 个活动连接', other: '{count} 个活动连接' },
+    units: { b: 'B', kb: 'kB', mb: 'MB', gb: 'GB', tb: 'TB' },
     online: '在线',
     offline: '离线',
     noPorts: '无端口',

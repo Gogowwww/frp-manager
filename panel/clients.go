@@ -39,6 +39,10 @@ type clientPort struct {
 	Type   string `json:"type"`
 	Where  string `json:"where"` // port public ou domaine, "" s'il n'y en a pas / public port or domain, "" if none
 	Status string `json:"status"`
+	// Compteurs du tunnel / tunnel counters
+	TodayIn     int64 `json:"todayIn"`
+	TodayOut    int64 `json:"todayOut"`
+	Connections int64 `json:"connections"`
 }
 
 type frpsClient struct {
@@ -52,6 +56,31 @@ type frpsClient struct {
 	FirstConnected int64        `json:"firstConnected"`
 	LastConnected  int64        `json:"lastConnected"`
 	Ports          []clientPort `json:"ports"`
+	// Compteurs du jour, agrégés sur tous ses tunnels / day counters, summed
+	// over all its tunnels
+	TodayIn     int64 `json:"todayIn"`
+	TodayOut    int64 `json:"todayOut"`
+	Connections int64 `json:"connections"`
+}
+
+// pyInt64 : compteur JSON de frps → int64, sans passer par un flottant qui
+// arrondirait les gros volumes.
+// pyInt64: frps JSON counter → int64, without a float that would round large
+// volumes.
+func pyInt64(v any) int64 {
+	switch x := v.(type) {
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return i
+		}
+	case int64:
+		return x
+	case int:
+		return int64(x)
+	case float64:
+		return int64(x)
+	}
+	return 0
 }
 
 // clientProxy : un tunnel et le client qui l'a ouvert.
@@ -59,6 +88,8 @@ type frpsClient struct {
 type clientProxy struct {
 	user, clientID, version string
 	port                    clientPort
+	todayIn, todayOut       int64
+	connections             int64
 }
 
 // frpsAPIGet : document JSON de l'API du tableau de bord frps.
@@ -142,15 +173,24 @@ func frpsProxies(conf map[string]any) []clientProxy {
 			if p == nil {
 				continue
 			}
+			todayIn := pyInt64(p["todayTrafficIn"])
+			todayOut := pyInt64(p["todayTrafficOut"])
+			connections := pyInt64(p["curConns"])
 			out = append(out, clientProxy{
-				user:     str(p, "user", ""),
-				clientID: str(p, "clientID", ""),
-				version:  str(p, "clientVersion", ""),
+				user:        str(p, "user", ""),
+				clientID:    str(p, "clientID", ""),
+				version:     str(p, "clientVersion", ""),
+				todayIn:     todayIn,
+				todayOut:    todayOut,
+				connections: connections,
 				port: clientPort{
-					Name:   str(p, "name", ""),
-					Type:   ptype,
-					Where:  proxyWhere(ptype, mapv(p, "conf")),
-					Status: str(p, "status", ""),
+					Name:        str(p, "name", ""),
+					Type:        ptype,
+					Where:       proxyWhere(ptype, mapv(p, "conf")),
+					Status:      str(p, "status", ""),
+					TodayIn:     todayIn,
+					TodayOut:    todayOut,
+					Connections: connections,
 				},
 			})
 		}
@@ -185,6 +225,40 @@ func portsOf(c frpsClient, proxies []clientProxy) []clientPort {
 	return ports
 }
 
+// clientStats : trafic du jour et connexions actives d'un client, additionnés
+// sur ses tunnels. frps tient ces compteurs par proxy, pas par client.
+// clientStats: the client's traffic today and active connections, added up over
+// its tunnels. frps keeps these counters per proxy, not per client.
+func clientStats(c frpsClient, proxies []clientProxy) (todayIn, todayOut, connections int64) {
+	for _, p := range proxies {
+		if sameClient(c, p) {
+			todayIn += p.todayIn
+			todayOut += p.todayOut
+			connections += p.connections
+		}
+	}
+	return todayIn, todayOut, connections
+}
+
+// sortClients : trafic du jour décroissant, puis les connectés, puis le nom.
+// sortClients: today's traffic descending, then online clients, then name.
+func sortClients(clients []frpsClient) {
+	traffic := func(c frpsClient) int64 { return c.TodayIn + c.TodayOut }
+	sort.SliceStable(clients, func(i, j int) bool {
+		a, b := clients[i], clients[j]
+		if ta, tb := traffic(a), traffic(b); ta != tb {
+			return ta > tb
+		}
+		if a.Online != b.Online {
+			return a.Online
+		}
+		if a.User != b.User {
+			return a.User < b.User
+		}
+		return a.ClientID < b.ClientID
+	})
+}
+
 // clientsFromProxies : repli pour un frps sans /api/clients (avant la 0.60) :
 // les clients sont ceux qui ont un tunnel, sans adresse ni date.
 // clientsFromProxies: fallback for an frps without /api/clients (before 0.60):
@@ -206,8 +280,10 @@ func clientsFromProxies(proxies []clientProxy) []frpsClient {
 			Online: true, Ports: []clientPort{},
 		}
 		c.Ports = portsOf(c, proxies)
+		c.TodayIn, c.TodayOut, c.Connections = clientStats(c, proxies)
 		out = append(out, c)
 	}
+	sortClients(out)
 	return out
 }
 
@@ -253,6 +329,7 @@ func frpsClients(conf map[string]any) ([]frpsClient, error) {
 			LastConnected:  int64(last),
 		}
 		c.Ports = portsOf(c, proxies)
+		c.TodayIn, c.TodayOut, c.Connections = clientStats(c, proxies)
 		// Version : celle du client, sinon celle qu'annoncent ses tunnels
 		// Version: the client's own, otherwise the one its tunnels report
 		if c.Version == "" {
@@ -265,16 +342,7 @@ func frpsClients(conf map[string]any) ([]frpsClient, error) {
 		}
 		clients = append(clients, c)
 	}
-	sort.SliceStable(clients, func(i, j int) bool {
-		a, b := clients[i], clients[j]
-		if a.Online != b.Online {
-			return a.Online
-		}
-		if a.User != b.User {
-			return a.User < b.User
-		}
-		return a.ClientID < b.ClientID
-	})
+	sortClients(clients)
 	return clients, nil
 }
 

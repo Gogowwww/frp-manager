@@ -382,10 +382,16 @@ export default {
 
   clients: {
     title: 'Clients',
-    description: 'The frpc connected to this frps server, and the ports each one hosts.',
+    description: 'The frpc connected to this frps server, the ports each one hosts and their traffic today.',
     list: 'Connections',
     countLine: '{online} of {total} online',
-    col: { client: 'Client', address: 'Address', version: 'Version', ports: 'Hosted ports', last: 'Last connection' },
+    col: { client: 'Client', address: 'Address', version: 'Version', ports: 'Hosted ports', traffic: 'Today’s traffic', last: 'Last connection' },
+    received: 'Received today',
+    sent: 'Sent today',
+    tunnelDetail: 'Tunnel details',
+    tunnelTraffic: 'Traffic by tunnel',
+    connections: { one: '{count} active connection', other: '{count} active connections' },
+    units: { b: 'B', kb: 'kB', mb: 'MB', gb: 'GB', tb: 'TB' },
     online: 'online',
     offline: 'offline',
     noPorts: 'no port',
