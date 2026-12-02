@@ -31,7 +31,7 @@ type webhookEvent struct{ level, fr, en string }
 
 // id → (niveau, français, anglais)
 var webhookEventOrder = []string{"instance.down", "instance.up", "login.success", "login.locked", "config.saved",
-	"firewall.saved", "update.panel", "update.frp", "update.frp_installed", "panel.started"}
+	"firewall.saved", "update.panel", "update.frp", "update.frp_installed", "panel.started", "network.threshold"}
 
 var webhookEvents = map[string]webhookEvent{
 	"instance.down":        {"error", "Instance arrêtée", "Instance stopped"},
@@ -44,6 +44,7 @@ var webhookEvents = map[string]webhookEvent{
 	"update.frp":           {"info", "Nouvelle version de frp disponible", "New frp version available"},
 	"update.frp_installed": {"success", "frp mis à jour", "frp updated"},
 	"panel.started":        {"info", "Panel démarré", "Panel started"},
+	"network.threshold":    {"warning", "Seuil de consommation réseau dépassé", "Network usage threshold exceeded"},
 }
 
 var webhookFormats = []string{"generic", "discord", "slack", "telegram", "ntfy", "gotify", "text"}

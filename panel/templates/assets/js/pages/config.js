@@ -173,6 +173,76 @@ const isDirty = () => can('config.write') && S.snapshot !== '' && JSON.stringify
 function updateSaveBar() { if (S.els.savebar) S.els.savebar.hidden = !isDirty(); }
 function beforeUnload(e) { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } }
 
+// ── Formulaire partagé ─────────────────────────────────────────────────────
+// Monté par Réglages → Configuration (frpc) et par la page Serveur (frps).
+// `only` limite les instances proposées et le schéma affiché.
+// Shared form: mounted by Settings → Configuration (frpc) and by the Server
+// page (frps). `only` limits the instances offered and the schema shown.
+
+/**
+ * Monte le formulaire de configuration d'une instance.
+ * Mounts the configuration form of one instance.
+ *
+ * @param {HTMLElement} host
+ * @param {{params?: object, actions?: HTMLElement, only?: 'frps'|'frpc'|null,
+ *          emptyText?: string, onInstanceChange?: (iid: string) => void}} opts
+ */
+export async function mountConfig(host, { params = {}, actions, only = null, emptyText, onInstanceChange } = {}) {
+  const ids = instanceIds((i) => !only || i.type === only);
+  S.iid = ids.includes(params.iid) ? params.iid : ids.find((id) => !isDocker(store.instances[id])) || ids[0] || '';
+  S.snapshot = '';
+  S.controls = {};
+  window.addEventListener('beforeunload', beforeUnload);
+
+  if (ids.length > 1) {
+    const sel = select(ids.map((id) => ({ value: id, label: displayName(id) })), S.iid, {
+      class: 'select select-inline', 'aria-label': t('common.instance'),
+    });
+    sel.addEventListener('change', async () => {
+      if (isDirty() && !(await confirmLeave())) { sel.value = S.iid; return; }
+      S.iid = sel.value;
+      // La page Serveur garde son adresse #/server?iid=…, Réglages la sienne
+      // The Server page keeps #/server?iid=…, Settings keeps its own address
+      replaceParams(only === 'frps' ? { iid: S.iid } : { s: 'config', iid: S.iid });
+      onInstanceChange?.(S.iid);
+      load();
+    });
+    actions?.append(sel);
+  }
+
+  S.els.body = h('div', { class: 'form-stack', style: { gap: '20px' } });
+  S.els.body.addEventListener('input', updateSaveBar);
+  S.els.body.addEventListener('change', updateSaveBar);
+  S.els.savebar = saveBar({
+    onDiscard: () => { S.snapshot = ''; load(true); },
+    onSave: save,
+  });
+  if (!can('config.write')) {
+    host.append(callout({ type: 'neutral', compact: true, iconName: 'eye', title: t('common.readOnly'), text: t('config.readOnly') }));
+  }
+  host.append(S.els.body, S.els.savebar);
+
+  if (!S.iid) {
+    S.els.body.append(h('div', { class: 'card' }, emptyState({
+      iconName: 'config', title: t('config.emptyTitle'), text: emptyText || t('config.emptyText'),
+      actions: [button(t('nav.dashboard'), { onClick: () => navigate('dashboard') })],
+    })));
+    return;
+  }
+  await load();
+}
+
+/** Quitte le formulaire : retire l'avertissement de fermeture. */
+// Leaves the form: removes the close warning.
+export function unmountConfig() {
+  window.removeEventListener('beforeunload', beforeUnload);
+  S.els = {};
+}
+
+/** Modifications non enregistrées : confirmation avant de quitter. */
+// Unsaved changes: confirmation before leaving.
+export function configCanLeave() { return isDirty() ? confirmLeave() : true; }
+
 export default {
   id: 'config',
   icon: 'config',
@@ -181,54 +251,11 @@ export default {
   visible: () => can('config.read'),
 
   // actions : en-tête de la section (choix de l'instance)
-  async mount(host, { params = {}, actions } = {}) {
-    const ids = instanceIds();
-    S.iid = ids.includes(params.iid) ? params.iid : ids.find((id) => !isDocker(store.instances[id])) || ids[0] || '';
-    S.snapshot = '';
-    S.controls = {};
-    window.addEventListener('beforeunload', beforeUnload);
+  mount(host, opts = {}) { return mountConfig(host, { ...opts, only: 'frpc' }); },
 
-    if (ids.length > 1) {
-      const sel = select(ids.map((id) => ({ value: id, label: displayName(id) })), S.iid, {
-        class: 'select select-inline', 'aria-label': t('common.instance'),
-      });
-      sel.addEventListener('change', async () => {
-        if (isDirty() && !(await confirmLeave())) { sel.value = S.iid; return; }
-        S.iid = sel.value;
-        replaceParams({ s: 'config', iid: S.iid });
-        load();
-      });
-      actions?.append(sel);
-    }
+  unmount() { unmountConfig(); },
 
-    S.els.body = h('div', { class: 'form-stack', style: { gap: '20px' } });
-    S.els.body.addEventListener('input', updateSaveBar);
-    S.els.body.addEventListener('change', updateSaveBar);
-    S.els.savebar = saveBar({
-      onDiscard: () => { S.snapshot = ''; load(true); },
-      onSave: save,
-    });
-    if (!can('config.write')) {
-      host.append(callout({ type: 'neutral', compact: true, iconName: 'eye', title: t('common.readOnly'), text: t('config.readOnly') }));
-    }
-    host.append(S.els.body, S.els.savebar);
-
-    if (!S.iid) {
-      S.els.body.append(h('div', { class: 'card' }, emptyState({
-        iconName: 'config', title: t('config.emptyTitle'), text: t('config.emptyText'),
-        actions: [button(t('nav.dashboard'), { onClick: () => navigate('dashboard') })],
-      })));
-      return;
-    }
-    await load();
-  },
-
-  unmount() {
-    window.removeEventListener('beforeunload', beforeUnload);
-    S.els = {};
-  },
-
-  canLeave() { return isDirty() ? confirmLeave() : true; },
+  canLeave() { return configCanLeave(); },
 };
 
 function confirmLeave() {

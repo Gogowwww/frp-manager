@@ -43,6 +43,7 @@ Not ready to install? The [live demo](https://frp-manager.org/demo/) runs the re
 - **Firewall (frps)**: allow-only or block rules by address, network or whole provider (AS number), applied in the kernel with nftables before Docker's NAT; blocked connections in real time; optional community lists.
 - **Configuration**: frps and frpc settings in sections, each field showing its TOML key; configs are parsed before being written.
 - **Logs**: systemd journal, log file, output of the frps/frpc run by the panel, or Docker container, streamed live (WebSocket, SSE fallback), with a filter.
+- **Network**: live download and upload rates over WebSocket, data received and sent today, and each interface's totals (`/proc/net/dev`), with a two-minute chart, a seven-day history and a webhook alert when a daily threshold is exceeded.
 - **Notifications**: webhooks to Discord, Slack, Telegram, ntfy, Gotify or any URL (JSON template, HMAC signature) for stopped instances, locked-out addresses and updates.
 - **Updates**: one-click frp install with SHA-256 verification, manual archive upload, one-click panel update.
 - **Users and permissions**: several accounts, each with a role (administrator, operator, viewer) or a custom set of permissions, optionally limited to some instances; changes apply at once, open sessions included. Each account sets its own display name and sees its open sessions, to revoke one or sign out all the others.

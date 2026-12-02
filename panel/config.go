@@ -88,8 +88,11 @@ func defaultManagerConfig() Cfg {
 		// Statistiques anonymes (stats.go) : seulement si l'administrateur l'accepte
 		// Anonymous statistics (stats.go): only if the administrator agrees
 		"anonymous_stats": false,
-		"nicknames":       Cfg{},
-		"webhooks":        []any{},
+		// Seuil d'alerte de consommation réseau en Go par jour (0 : désactivé)
+		// Network usage alert threshold in GB per day (0: disabled)
+		"network_alert_gb": float64(0),
+		"nicknames":        Cfg{},
+		"webhooks":         []any{},
 		// Comptes supplémentaires (le propriétaire reste username/password_hash)
 		// et connexion unique OpenID Connect
 		"users": Cfg{},

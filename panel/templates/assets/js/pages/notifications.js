@@ -29,6 +29,7 @@ const GROUPS = [
   ['security', ['login.locked', 'login.success']],
   ['changes', ['config.saved', 'firewall.saved']],
   ['updates', ['update.panel', 'update.frp', 'update.frp_installed', 'panel.started']],
+  ['network', ['network.threshold']],
 ];
 // Modèles de départ : un clic remplit nom, événements et options
 const PRESETS = [
@@ -38,7 +39,7 @@ const PRESETS = [
   { id: 'all', events: ['*'], cooldown: 0 },
 ];
 
-const S = { hooks: [], events: [], history: [], els: {} };
+const S = { hooks: [], events: [], history: [], alert: { threshold_gb: 0 }, els: {} };
 
 export default {
   id: 'notifications',
@@ -49,9 +50,11 @@ export default {
   actions: () => (can('webhooks.manage') ? [button(t('notifications.add'), { variant: 'primary', iconName: 'plus', onClick: () => edit(null) })] : []),
 
   async mount(host) {
+    S.els.alert = h('div');
     S.els.list = h('div', { class: 'card' });
     S.els.history = h('div');
-    host.append(S.els.list, S.els.history);
+    host.append(S.els.alert, S.els.list, S.els.history);
+    loadAlert();
     try {
       apply(await apiOk('/api/webhooks'));
     } catch (e) {
@@ -65,6 +68,55 @@ function apply(d) {
   if (d.events) S.events = d.events;
   if (d.history) S.history = d.history;
   render();
+}
+
+// Seuil de consommation : réglage global, avec la permission des webhooks
+// qu'il déclenche.
+// Usage threshold: a global setting, with the permission of the webhooks it
+// triggers.
+async function loadAlert() {
+  try {
+    const d = await apiOk('/api/network/alert');
+    S.alert.threshold_gb = Number(d.threshold_gb) || 0;
+  } catch { S.alert.threshold_gb = 0; }
+  renderAlert();
+}
+
+function renderAlert() {
+  if (!S.els.alert) return;
+  const gb = S.alert.threshold_gb;
+  const manage = can('webhooks.manage');
+  const threshold = input({
+    value: gb ? String(gb) : '0', type: 'number', min: '0', max: '1000000', step: 'any',
+    inputmode: 'decimal', mono: true, disabled: !manage,
+  });
+  const saveBtn = manage ? button(t('notifications.alert.save'), {
+    variant: 'primary', iconName: 'check-circle', onClick: () => busy(saveBtn, () => saveAlert(threshold)),
+  }) : null;
+  S.els.alert.replaceChildren(card({
+    title: t('notifications.alert.title'),
+    description: t('notifications.alert.desc'),
+    body: h('div', { class: 'form-stack' },
+      field({ label: t('notifications.alert.field'), control: threshold, hint: t('notifications.alert.hint') }),
+      h('p', { class: 'field-hint' }, t('notifications.alert.eventHint'))),
+    foot: saveBtn ? [saveBtn] : null,
+  }));
+}
+
+async function saveAlert(threshold) {
+  const gb = Number(threshold.value);
+  if (!Number.isFinite(gb) || gb < 0 || gb > 1000000) {
+    toast(t('notifications.alert.invalid'), 'danger');
+    threshold.focus();
+    return;
+  }
+  try {
+    const d = await api('/api/network/alert', { method: 'POST', body: { threshold_gb: gb } });
+    if (!d.ok) { toastResult(d); return; }
+    S.alert.threshold_gb = Number(d.threshold_gb) || 0;
+    renderAlert();
+    toast(t('notifications.alert.saved'), 'success');
+  } catch (err) { toastError(err); }
 }
 
 async function refreshHistory() {

@@ -3,12 +3,14 @@
 import { initI18n, applyI18n, t } from './i18n.js';
 import { api } from './api.js';
 import {
-  store, can, usedFrpcIds, usedFrpsIds, detect, loadBoot, connectStatus, loadNicknames, loadManagerState, loadMe,
+  store, can, instanceIds, usedFrpcIds, usedFrpsIds, detect, loadBoot, connectStatus, loadNicknames, loadManagerState, loadMe,
   checkUpdatesQuietly,
 } from './store.js';
 import { h, button, openDialog, callout } from './ui.js';
 import { registerPage, startRouter, navigate } from './router.js';
 import dashboard from './pages/dashboard.js';
+import network from './pages/network.js';
+import server from './pages/server.js';
 import tunnels from './pages/tunnels.js';
 import clients from './pages/clients.js';
 import firewall from './pages/firewall.js';
@@ -17,7 +19,7 @@ import settings from './pages/settings.js';
 
 // Configuration, notifications, mises à jour, comptes et connexion unique sont
 // des sections de Réglages
-const PAGES = [dashboard, tunnels, clients, firewall, logs, settings];
+const PAGES = [dashboard, network, server, tunnels, clients, firewall, logs, settings];
 const canOpen = (page) => !page.perm || can(page.perm);
 
 const WELCOME_KEY = 'frpMgrWelcomeSeen';
@@ -45,6 +47,7 @@ function setupShell() {
   // État calculé une fois par lien : il n'est réécrit que s'il change
   // State computed once per link: it is only rewritten when it changes
   const inUse = {
+    server: () => store.ready && instanceIds((i) => i.type === 'frps').length > 0,
     ports: () => store.ready && usedFrpcIds().length > 0,
     clients: () => store.ready && usedFrpsIds().length > 0,
     firewall: () => store.ready && usedFrpsIds().length > 0,
