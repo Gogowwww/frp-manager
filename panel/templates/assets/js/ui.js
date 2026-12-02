@@ -198,8 +198,8 @@ export function menuButton(items, { title = t('common.moreActions') } = {}) {
 // ── Formulaires ────────────────────────────────────────────────────────────
 let fieldSeq = 0;
 
-/** Champ libellé : label + contrôle + aide + clé TOML optionnelle. */
-export function field({ label, hint, tomlKey, control, optional, error }) {
+/** Champ libellé : label + contrôle + aide. */
+export function field({ label, hint, control, optional, error }) {
   const id = control.id || `f-${++fieldSeq}`;
   control.id = id;
   const hintId = hint ? `${id}-hint` : null;
@@ -208,8 +208,7 @@ export function field({ label, hint, tomlKey, control, optional, error }) {
   return h('div', { class: 'field' },
     h('label', { class: 'field-label', for: id },
       label,
-      optional && h('span', { class: 'field-optional' }, t('common.optional')),
-      tomlKey && h('span', { class: 'field-key', title: t('common.tomlKey') }, tomlKey)),
+      optional && h('span', { class: 'field-optional' }, t('common.optional'))),
     control,
     hint && h('p', { class: 'field-hint', id: hintId }, hint),
     errorEl);
@@ -341,10 +340,12 @@ export function emptyState({ iconName = 'info', title, text, actions }) {
     actions && actions.length ? h('div', { class: 'empty-actions' }, actions) : null);
 }
 
-export function pageHeader({ title, description, actions }) {
+export function pageHeader({ title, description, actions, iconName }) {
   return h('header', { class: 'page-head' },
     h('div', null,
-      h('h1', { class: 'page-title', tabindex: '-1' }, title),
+      h('h1', { class: 'page-title', tabindex: '-1' },
+        iconName ? icon(iconName, 'page-title-icon') : null,
+        h('span', null, title)),
       description && h('p', { class: 'page-desc' }, description)),
     actions && actions.length ? h('div', { class: 'page-actions' }, actions) : null);
 }

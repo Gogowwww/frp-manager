@@ -67,7 +67,7 @@ export default {
     S.frps = (params && params.iid) || '';
     window.addEventListener('beforeunload', beforeUnload);
     S.els.root = h('div', { class: 'page' },
-      pageHeader({ title: t('firewall.title'), description: t('firewall.description') }),
+      pageHeader({ title: t('firewall.title'), description: t('firewall.description'), iconName: 'shield' }),
       h('div', { class: 'skeleton', style: { height: '160px' } }));
     view.append(S.els.root);
     await load();
@@ -154,7 +154,7 @@ function build() {
   const root = S.els.root;
   if (!root) return;
   const d = S.data;
-  const head = pageHeader({ title: t('firewall.title'), description: t('firewall.description'), actions: d.available ? frpsPicker() : [] });
+  const head = pageHeader({ title: t('firewall.title'), description: t('firewall.description'), iconName: 'shield', actions: d.available ? frpsPicker() : [] });
 
   if (!d.has_frps) {
     root.replaceChildren(head, h('div', { class: 'card' }, emptyState({
@@ -335,10 +335,10 @@ function renderRules() {
     const open = () => { if (can('firewall.manage')) editRule(rule); };
     return h('li', {
       class: `row fw-row${state ? ` is-${state}` : ''}${rule.enabled ? '' : ' is-off'}`,
-      dataset: { state: state ? t(`common.state.${state}`) : '' },
       tabindex: '0', onClick: open, onKeydown: (e) => { if (e.key === 'Enter') open(); },
     },
             h('div', { class: 'row-name' }, h('span', null, ruleTitle(rule)),
+          state ? h('span', { class: 'row-state' }, t(`common.state.${state}`)) : null,
           badge(t(`firewall.ruleBadge.${rule.mode}`), rule.mode === 'allow' ? 'success' : 'danger'),
       orphan(rule) ? badge(t('firewall.orphanBadge', { frps: rule.frps }), 'warn', {
         class: 'badge badge-warn fw-orphan', title: `${t('firewall.orphanBadge', { frps: rule.frps })}\n${t('firewall.orphanHint')}`,
@@ -530,18 +530,21 @@ function blockedSection() {
     const byId = Object.fromEntries(S.rules.map((r) => [r.id, ruleTitle(r)]));
     if (S.vhostAllowed.trim()) byId.vhost = t('firewall.vhost.ruleName');
     body.replaceChildren(
-      h('div', { class: 'fw-table-wrap' }, h('table', { class: 'fw-table' },
+      h('div', { class: 'fw-table-wrap' }, h('table', { class: 'fw-table fw-table-blocked' },
         h('thead', null, h('tr', null,
           h('th', null, t('firewall.col.last')), h('th', null, t('firewall.col.source')), h('th', null, t('firewall.col.as')),
           h('th', null, t('firewall.col.port')), h('th', null, t('firewall.col.rule')), h('th', { 'aria-label': t('common.moreActions') }))),
         h('tbody', null, d.entries.map((e) => h('tr', null,
-          h('td', { class: 'muted', title: new Date(e.last * 1000).toLocaleString() }, ago(Math.round(now - e.last))),
-          h('td', { class: 'mono' }, e.src),
-          h('td', { class: 'fw-as' }, e.as
+          h('td', { class: 'muted', 'data-label': t('firewall.col.last'), title: new Date(e.last * 1000).toLocaleString() },
+            h('span', { class: 'fw-cell-value' }, ago(Math.round(now - e.last)))),
+          h('td', { class: 'mono', 'data-label': t('firewall.col.source') }, h('span', { class: 'fw-cell-value' }, e.src)),
+          h('td', { class: 'fw-as', 'data-label': t('firewall.col.as') }, h('span', { class: 'fw-cell-value' }, e.as
             ? [h('span', { class: 'mono' }, `AS${e.as.asn}`), ' ', h('span', { class: 'muted' }, e.as.holder)]
-            : h('span', { class: 'muted' }, '—')),
-          h('td', { class: 'mono' }, e.port, h('span', { class: 'muted' }, ` /${e.proto}`)),
-          h('td', null, byId[e.rule] || h('span', { class: 'muted' }, t('firewall.deletedRule'))),
+            : h('span', { class: 'muted' }, '—'))),
+          h('td', { class: 'mono', 'data-label': t('firewall.col.port') },
+            h('span', { class: 'fw-cell-value' }, e.port, h('span', { class: 'muted' }, ` /${e.proto}`))),
+          h('td', { 'data-label': t('firewall.col.rule') },
+            h('span', { class: 'fw-cell-value' }, byId[e.rule] || h('span', { class: 'muted' }, t('firewall.deletedRule')))),
           h('td', { class: 'fw-cell-menu' }, button('', {
             variant: 'ghost', size: 'sm', iconName: 'shield', title: t('firewall.quickTitle', { ip: e.src }),
             onClick: () => chooseQuickBlock(e),

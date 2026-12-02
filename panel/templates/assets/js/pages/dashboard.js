@@ -62,7 +62,7 @@ export default {
     // Un bouton par service frps/frpc absent (supprimé depuis le tableau de bord)
     const reinstallSlot = h('div', { style: { display: 'contents' } });
     view.append(h('div', { class: 'page' },
-      pageHeader({ title: t('dashboard.title'), description: t('dashboard.description'), actions: [reinstallSlot, newBtn, detectBtn] }),
+      pageHeader({ title: t('dashboard.title'), description: t('dashboard.description'), iconName: 'dashboard', actions: [reinstallSlot, newBtn, detectBtn] }),
       alerts,
       orphanSlot,
       h('section', null,

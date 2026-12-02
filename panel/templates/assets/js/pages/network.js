@@ -215,7 +215,7 @@ function mountPage(view) {
   const content = h('div', { class: 'form-stack', style: { gap: '24px' } }, summary, chartCard, daysCard, tableCard);
   const alertHost = h('div', { class: 'form-stack' });
   view.append(h('div', { class: 'page' },
-    pageHeader({ title: t('network.title'), description: t('network.description'), actions: [liveBadge] }),
+    pageHeader({ title: t('network.title'), description: t('network.description'), iconName: 'network', actions: [liveBadge] }),
     usageAlertHost,
     alertHost,
     content));

@@ -300,7 +300,10 @@ function table(frps) {
   }
   const now = Date.now() / 1000;
   const online = clients.filter((c) => c.online).length;
-  const head = ['client', 'address', 'version', 'ports', 'traffic', 'last'].map((key) => h('th', null, t(`clients.col.${key}`)));
+  const head = ['client', 'address', 'version', 'ports', 'traffic', 'last'].map((key) => {
+    const cls = key === 'traffic' || key === 'last' ? `client-${key}-head` : null;
+    return h('th', cls ? { class: cls } : null, t(`clients.col.${key}`));
+  });
 
   const row = (c, index) => {
     const name = clientName(c);
@@ -389,7 +392,7 @@ export default {
 
     if (!ids.length) {
       view.append(h('div', { class: 'page' },
-        pageHeader({ title: t('clients.title'), description: t('clients.description') }),
+        pageHeader({ title: t('clients.title'), description: t('clients.description'), iconName: 'laptop' }),
         h('div', { class: 'card' }, emptyState({ iconName: 'laptop', title: t('clients.noFrpsTitle'), text: t('clients.noFrpsText') }))));
       return;
     }
@@ -410,7 +413,7 @@ export default {
 
     view.append(h('div', { class: 'page' },
       pageHeader({
-        title: t('clients.title'), description: t('clients.description'),
+        title: t('clients.title'), description: t('clients.description'), iconName: 'laptop',
         actions: [ids.length > 1 ? selectPill(t('common.instance'), instSel) : null, refresh].filter(Boolean),
       }),
       S.els.body));

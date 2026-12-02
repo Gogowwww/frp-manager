@@ -60,7 +60,7 @@ export default {
 
     const page = h('div', { class: 'page' });
     const headerActions = h('div', { class: 'page-actions' });
-    page.append(pageHeader({ title: t('server.title'), description: t('server.description'), actions: [headerActions] }));
+    page.append(pageHeader({ title: t('server.title'), description: t('server.description'), iconName: 'server', actions: [headerActions] }));
 
     if (!S.iid) {
       page.append(h('div', { class: 'card' }, emptyState({

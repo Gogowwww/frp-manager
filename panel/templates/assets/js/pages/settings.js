@@ -482,8 +482,8 @@ function listenCard(cfg) {
       h('div', { class: 'form-grid' },
         field({ label: t('settings.network.host'),
           hint: envHost ? t('settings.network.hostEnvHint', { host: cfg.bind_host }) : t('settings.network.hostHint'),
-          tomlKey: 'bind_host', control: host }),
-        field({ label: t('settings.network.port'), tomlKey: 'bind_port', control: port }),
+          control: host }),
+        field({ label: t('settings.network.port'), control: port }),
         field({ label: t('settings.network.timeout'), hint: t('settings.network.timeoutHint'), control: timeout })),
       callout({ type: 'neutral', compact: true, text: t('settings.network.restartNote') })),
     foot: [saveBtn],
@@ -763,6 +763,15 @@ export default {
     // Vertical section menu on the left; a dot on Updates when a version is
     // out.
     const dots = new Map();
+    // Téléphone : une liste déroulante native, plus compacte que la rangée
+    // défilante et qui montre toutes les sections d'un coup.
+    // Phone: a native select, more compact than the scrolling row and showing
+    // every section at once.
+    const mobileNav = h('select', {
+      class: 'select settings-select', 'aria-label': t('settings.sections'),
+      onChange: (e) => navigate('settings', { s: e.target.value }),
+    }, sections.map((s) => h('option', { value: s.id, selected: s === section },
+      s.badge?.() ? `${s.title()} — ${t('nav.updateAvailable')}` : s.title())));
     const nav = h('nav', { class: 'settings-nav', 'aria-label': t('settings.sections') },
       sections.map((s) => {
         const dot = s.badge ? h('span', { class: 'nav-badge', title: t('nav.updateAvailable'), hidden: !s.badge() }) : null;
@@ -789,8 +798,8 @@ export default {
       body);
 
     view.append(h('div', { class: 'page' },
-      pageHeader({ title: t('settings.title'), description: t('settings.description') }),
-      h('div', { class: 'settings-layout' }, nav, pane)));
+      pageHeader({ title: t('settings.title'), description: t('settings.description'), iconName: 'settings' }),
+      h('div', { class: 'settings-layout' }, mobileNav, nav, pane)));
     // Sur mobile, la section ouverte reste visible dans la rangée défilante.
     // On mobile, the open section stays visible in the scrolling row.
     nav.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });

@@ -34,7 +34,7 @@ export default {
 
     if (!S.iid) {
       view.append(h('div', { class: 'page' },
-        pageHeader({ title: t('logs.title'), description: t('logs.description') }),
+        pageHeader({ title: t('logs.title'), description: t('logs.description'), iconName: 'logs' }),
         h('div', { class: 'card' }, emptyState({
           iconName: 'logs', title: t('logs.emptyTitle'), text: t('logs.emptyText'),
           actions: [button(t('nav.dashboard'), { onClick: () => navigate('dashboard') })],
@@ -72,7 +72,7 @@ export default {
     S.els = { out: h('pre', { class: 'log-view', tabindex: '0', 'aria-label': t('logs.title'), 'aria-live': 'off' }), source, liveBtn, livePill };
 
     view.append(h('div', { class: 'page' },
-      pageHeader({ title: t('logs.title'), description: t('logs.description'), actions: ids.length > 1 ? [selectPill(t('common.instance'), instSel)] : [] }),
+      pageHeader({ title: t('logs.title'), description: t('logs.description'), iconName: 'logs', actions: ids.length > 1 ? [selectPill(t('common.instance'), instSel)] : [] }),
       h('section', { class: 'card' },
         h('div', { class: 'toolbar' },
           source,

@@ -6,9 +6,9 @@ import { t } from '../i18n.js';
 import { api, apiOk, post } from '../api.js';
 import { can, frpcIds, usedFrpcIds, displayName, waitRunning } from '../store.js';
 import {
-  h, icon, button, toast, toastError, openDialog, confirmDialog,
+  h, icon, button, card, toast, toastError, openDialog, confirmDialog,
   field, setFieldError, input, select, selectPill, secretInput, switchRow, segmented, emptyState,
-  pageHeader, sectionHead, badge, saveBar, callout,
+  pageHeader, badge, saveBar, callout,
 } from '../ui.js';
 import {
   parseToml, composeClientConfig, proxyFromBlock, visitorFromBlock, newProxy, newVisitor,
@@ -90,32 +90,40 @@ export default {
       if (can('config.write')) actions.push(button(t('tunnels.import'), { iconName: 'upload', onClick: importDialog }));
     }
     const addBtn = button(t('tunnels.add'), { variant: 'primary', iconName: 'plus', onClick: () => editProxy(null) });
-    if (S.iid && can('config.write')) actions.push(addBtn);
 
     S.els.statusHint = h('div');
     S.els.instanceUser = h('div');
     S.els.proxyList = h('div');
-    S.els.proxies = h('div', { class: 'card' }, S.els.proxyList);
-    S.els.visitors = h('div', { class: 'card' });
+    S.els.visitors = h('div');
+    // Les deux listes sont deux cartes côte à côte ; les boutons d'ajout vivent
+    // dans l'en-tête de leur carte.
+    // The two lists are side-by-side cards; add buttons live in their card head.
+    S.els.proxies = card({
+      title: t('tunnels.portsTitle'), description: t('tunnels.portsDesc'),
+      cls: 'tunnels-card',
+      headActions: S.iid && can('config.write') ? addBtn : null,
+      body: S.els.proxyList,
+    });
+    S.els.visitorsCard = card({
+      title: t('visitors.title'), description: t('visitors.description'),
+      cls: 'tunnels-card',
+      headActions: S.iid && can('config.write')
+        ? button(t('visitors.add'), { iconName: 'plus', onClick: () => editVisitor(null) })
+        : null,
+      body: S.els.visitors,
+    });
+    S.els.cards = h('div', { class: 'tunnels-cards' }, S.els.proxies, S.els.visitorsCard);
     S.els.savebar = saveBar({
       onDiscard: discard,
       onSave: save,
     });
 
     view.append(h('div', { class: 'page' },
-      pageHeader({ title: t('tunnels.title'), description: t('tunnels.description'), actions }),
+      pageHeader({ title: t('tunnels.title'), description: t('tunnels.description'), iconName: 'tunnels', actions }),
       !can('config.write') && callout({ type: 'neutral', compact: true, iconName: 'eye', title: t('common.readOnly'), text: t('config.readOnly') }),
       S.els.instanceUser,
       S.els.statusHint,
-      h('section', null,
-        sectionHead({ title: t('tunnels.portsTitle'), description: t('tunnels.portsDesc') }),
-        S.els.proxies),
-      h('section', null,
-        sectionHead({
-          title: t('visitors.title'), description: t('visitors.description'),
-          actions: [S.iid && can('config.write') && button(t('visitors.add'), { iconName: 'plus', onClick: () => editVisitor(null) })],
-        }),
-        S.els.visitors),
+      S.els.cards,
       S.els.savebar));
 
     if (!S.iid) {
@@ -123,7 +131,8 @@ export default {
         iconName: 'laptop', title: t('tunnels.noClientTitle'), text: t('tunnels.noClientText'),
         actions: [button(t('nav.dashboard'), { onClick: () => navigate('dashboard') })],
       }));
-      S.els.visitors.closest('section').hidden = true;
+      S.els.visitorsCard.hidden = true;
+      S.els.cards.classList.add('tunnels-cards-single');
       return;
     }
     await load();
@@ -269,7 +278,6 @@ function renderProxies() {
   if (!S.proxies.length) {
     host.replaceChildren(emptyState({
       iconName: 'tunnels', title: t('tunnels.emptyTitle'), text: t('tunnels.emptyText'),
-      actions: [button(t('tunnels.add'), { variant: 'primary', iconName: 'plus', onClick: () => editProxy(null) })],
     }));
     return;
   }
@@ -439,8 +447,12 @@ function route(fromLabel, from, toLabel, to, fromIsText = false, fromCopy = '') 
 
 function proxyRow(p) {
   const flags = [];
+  // État du tunnel à côté de son nom : il se lit d'un coup d'œil, sans ligne
+  // de badges orpheline sous le trajet.
+  // Tunnel state next to its name: readable at a glance, without an orphan
+  // badge line under the route.
+  const states = [];
   if (isRanged(p)) flags.push(badge(t('tunnels.flags.range', { count: portSpecCount(p.localPort) }), ''));
-  if (p.paused) flags.push(badge(t('tunnels.flags.paused'), 'info'));
   if (p.proxyProtocol) flags.push(badge(t('tunnels.flags.proxyProtocol', { v: p.proxyProtocol }), ''));
   if (p.encryption) flags.push(badge(t('tunnels.flags.encrypted'), ''));
   if (p.compression) flags.push(badge(t('tunnels.flags.compressed'), ''));
@@ -450,8 +462,13 @@ function proxyRow(p) {
   const live = names.length > 1
     ? names.map((n) => liveStatus(n)).find((x) => x?.err)
     : liveStatus(p.name);
-  if (serverPicked(p) && live?.remote_addr) flags.push(badge(t('tunnels.flags.assigned'), 'info', { title: t('tunnels.flags.assignedHint') }));
-  if (live?.err) flags.push(badge(t('tunnels.flags.error'), 'danger', { title: live.err }));
+  // La pause est un état du tunnel : elle se place avec les autres états, à
+  // côté du nom, et non dans la ligne de badges techniques sous le trajet.
+  // Pause is a tunnel state: it sits with the other states next to the name,
+  // not in the technical badge line under the route.
+  if (p.paused) states.push(badge(t('tunnels.flags.paused'), 'info'));
+  if (serverPicked(p) && live?.remote_addr) states.push(badge(t('tunnels.flags.assigned'), 'info', { title: t('tunnels.flags.assignedHint') }));
+  if (live?.err) states.push(badge(t('tunnels.flags.error'), 'danger', { title: live.err }));
 
   const state = stateOf(p, 'proxies');
   const open = () => editProxy(p);
@@ -466,12 +483,18 @@ function proxyRow(p) {
   // TCP + UDP: one badge per protocol, the real tunnel names in the tooltip
   const halves = splitPair(p);
   return h('li', {
-    class: `row${state ? ` is-${state}` : ''}${p.paused ? ' is-paused' : ''}`, dataset: { state: state ? t(`common.state.${state}`) : '' },
+    class: `row${state ? ` is-${state}` : ''}${p.paused ? ' is-paused' : ''}`,
     tabindex: '0', onClick: open, onKeydown: (e) => { if (e.key === 'Enter') open(); },
   },
+  // Le marqueur « nouveau » / « modifié » est un vrai élément, placé après le
+  // protocole : il reste groupé avec le nom quand la ligne passe à la suivante.
+  // The "new" / "changed" marker is a real element, placed after the protocol:
+  // it stays grouped with the name when the line wraps.
   h('div', { class: 'row-name' },
     h('span', { title: halves.length > 1 ? halves.map((x) => x.name).join(', ') : null }, p.name || t('tunnels.unnamed')),
-    halves.map((x) => h('span', { class: 'badge badge-mono badge-outline' }, x.type.toUpperCase()))),
+    halves.map((x) => h('span', { class: 'badge badge-mono badge-outline' }, x.type.toUpperCase())),
+    state ? h('span', { class: 'row-state' }, t(`common.state.${state}`)) : null,
+    states.length ? h('span', { class: 'row-states' }, states) : null),
   route(t('tunnels.public'), publicEndpoint(p), t('tunnels.local'), joinHostPort(p.localIP || '127.0.0.1', p.localPort || '?'),
     hasSecret(p.type) || (serverPicked(p) && !live?.remote_addr) || (hasDomains(p.type) && !p.domains), publicCopyValue(p)),
   h('div', { class: 'row-flags' }, flags),
@@ -500,10 +523,11 @@ function renderVisitors() {
     const state = stateOf(v, 'visitors');
     const open = () => editVisitor(v);
     return h('li', {
-      class: `row${state ? ` is-${state}` : ''}`, dataset: { state: state ? t(`common.state.${state}`) : '' },
+      class: `row${state ? ` is-${state}` : ''}`,
       tabindex: '0', onClick: open, onKeydown: (e) => { if (e.key === 'Enter') open(); },
     },
-    h('div', { class: 'row-name' }, h('span', null, v.name || t('tunnels.unnamed')), h('span', { class: 'badge badge-mono badge-outline' }, v.type.toUpperCase())),
+    h('div', { class: 'row-name' }, h('span', null, v.name || t('tunnels.unnamed')), h('span', { class: 'badge badge-mono badge-outline' }, v.type.toUpperCase()),
+      state ? h('span', { class: 'row-state' }, t(`common.state.${state}`)) : null),
     route(t('visitors.shared'), v.serverName || '?', t('visitors.here'), joinHostPort(v.bindAddr || '127.0.0.1', v.bindPort || '?')),
     h('div', { class: 'row-flags' },
       isVisitorRanged(v) ? badge(t('tunnels.flags.range', { count: portSpecCount(v.bindPort) }), '') : null),
@@ -750,7 +774,7 @@ async function editProxy(existing) {
   openDialog({
     title: existing ? t('tunnels.editTitle', { name: existing.name }) : t('tunnels.newTitle'),
     description: t('tunnels.editorHint'),
-    size: 'lg',
+    size: 'xl',
     build: ({ close }) => {
       const name = input({ value: draft.name, placeholder: t('tunnels.fields.namePlaceholder'), mono: true, autocomplete: 'off' });
       const typeHint = h('p', { class: 'field-hint' });
@@ -868,10 +892,10 @@ async function editProxy(existing) {
         }));
       }
 
-      const nameField = field({ label: t('tunnels.fields.name'), hint: t('tunnels.fields.nameHint'), tomlKey: 'name', control: name });
-      const remoteField = field({ label: t('tunnels.fields.remotePort'), hint: t('tunnels.fields.remotePortHint', { server: S.serverAddr || t('tunnels.server') }), tomlKey: 'remotePort', control: remotePort });
-      const domainsField = field({ label: t('tunnels.fields.domains'), hint: t('tunnels.fields.domainsHint'), tomlKey: 'customDomains', control: domains });
-      const secretField = field({ label: t('tunnels.fields.secret'), hint: t('tunnels.fields.secretHint'), tomlKey: 'secretKey', control: secret });
+      const nameField = field({ label: t('tunnels.fields.name'), hint: t('tunnels.fields.nameHint'), control: name });
+      const remoteField = field({ label: t('tunnels.fields.remotePort'), hint: t('tunnels.fields.remotePortHint', { server: S.serverAddr || t('tunnels.server') }), control: remotePort });
+      const domainsField = field({ label: t('tunnels.fields.domains'), hint: t('tunnels.fields.domainsHint'), control: domains });
+      const secretField = field({ label: t('tunnels.fields.secret'), hint: t('tunnels.fields.secretHint'), control: secret });
 
       // Options
       const ppv = select([
@@ -879,7 +903,7 @@ async function editProxy(existing) {
         { value: 'v1', label: 'v1' },
         { value: 'v2', label: t('tunnels.fields.ppV2') },
       ], draft.proxyProtocol);
-      const ppField = field({ label: t('tunnels.fields.proxyProtocol'), hint: t('tunnels.fields.proxyProtocolHint'), tomlKey: 'transport.proxyProtocolVersion', control: ppv });
+      const ppField = field({ label: t('tunnels.fields.proxyProtocol'), hint: t('tunnels.fields.proxyProtocolHint'), control: ppv });
       const encryption = switchRow({ label: t('tunnels.fields.encryption'), description: t('tunnels.fields.encryptionHint'), checked: draft.encryption });
       const compression = switchRow({ label: t('tunnels.fields.compression'), description: t('tunnels.fields.compressionHint'), checked: draft.compression });
       const paused = switchRow({ label: t('tunnels.fields.paused'), description: t('tunnels.fields.pausedHint'), checked: !!draft.paused });
@@ -1001,23 +1025,46 @@ async function editProxy(existing) {
       const formId = `proxy-form-${draft.uid}`;
       return {
         body: [h('form', { id: formId, class: 'form-stack', onSubmit: submit, novalidate: true },
-          nameField,
-          h('div', { class: 'field' },
-            h('span', { class: 'field-label' }, t('tunnels.fields.type'), h('span', { class: 'field-key' }, 'type')),
-            type, typeHint),
-          h('fieldset', { class: 'fieldset' },
-            h('legend', { class: 'fieldset-title' }, t('tunnels.fields.localService')),
-            h('div', { class: 'form-grid-2' },
-              field({ label: t('tunnels.fields.localIP'), tomlKey: 'localIP', control: localIP }),
-              field({ label: t('tunnels.fields.localPort'), tomlKey: 'localPort', control: localPort })),
-            h('p', { class: 'field-hint' }, t('tunnels.fields.localHint')),
-            rangeHint),
-          h('fieldset', { class: 'fieldset' },
-            h('legend', { class: 'fieldset-title' }, t('tunnels.fields.publicAccess')),
-            httpsNote, remoteField, domainsField, certField, certModeField, secretField),
-          h('details', { class: 'fieldset disclosure-inline', open: draft.encryption || draft.compression || !!draft.proxyProtocol || draft.paused || null },
-            h('summary', null, icon('chevron-down'), t('tunnels.fields.options')),
-            h('div', { class: 'form-stack', style: { paddingTop: '12px' } }, ppField, encryption, compression, paused)),
+          h('div', { class: 'dialog-cards' },
+            card({
+              title: t('tunnels.fields.nameTitle'),
+              cls: 'dialog-card',
+              body: h('div', { class: 'form-stack' }, nameField),
+            }),
+            card({
+              title: t('tunnels.fields.typeTitle'),
+              cls: 'dialog-card',
+              body: h('div', { class: 'form-stack' },
+                h('div', { class: 'field' },
+                  h('span', { class: 'field-label' }, t('tunnels.fields.type')),
+                  type, typeHint)),
+            }),
+            card({
+              title: t('tunnels.fields.localService'),
+              cls: 'dialog-card',
+              body: h('div', { class: 'form-stack' },
+                h('div', { class: 'form-grid-2' },
+                  field({ label: t('tunnels.fields.localIP'), control: localIP }),
+                  field({ label: t('tunnels.fields.localPort'), control: localPort })),
+                h('p', { class: 'field-hint' }, t('tunnels.fields.localHint')),
+                rangeHint),
+            }),
+            card({
+              title: t('tunnels.fields.publicAccess'),
+              cls: 'dialog-card',
+              body: h('div', { class: 'form-stack' },
+                httpsNote, remoteField, domainsField, certField, certModeField, secretField),
+            }),
+            card({
+              title: t('tunnels.fields.clientAddress'),
+              cls: 'dialog-card',
+              body: h('div', { class: 'form-stack' }, ppField),
+            }),
+            card({
+              title: t('tunnels.fields.options'),
+              cls: 'dialog-card',
+              body: h('div', { class: 'form-stack' }, encryption, compression, paused),
+            })),
           draft.extras.length ? h('p', { class: 'field-hint' }, t('tunnels.extrasKept', { keys: draft.extras.map(([k]) => k).join(', ') })) : null)],
         foot: [
           button(t('common.cancel'), { onClick: () => close(false) }),
@@ -1101,13 +1148,13 @@ function editVisitor(existing) {
       const formId = `visitor-form-${draft.uid}`;
       return {
         body: [h('form', { id: formId, class: 'form-stack', onSubmit: submit, novalidate: true },
-          field({ label: t('tunnels.fields.name'), tomlKey: 'name', control: name }),
-          h('div', { class: 'field' }, h('span', { class: 'field-label' }, t('tunnels.fields.type'), h('span', { class: 'field-key' }, 'type')), type, typeHint),
-          field({ label: t('visitors.fields.serverName'), hint: t('visitors.fields.serverNameHint'), tomlKey: 'serverName', control: serverName }),
-          field({ label: t('tunnels.fields.secret'), hint: t('visitors.fields.secretHint'), tomlKey: 'secretKey', control: secret }),
+          field({ label: t('tunnels.fields.name'), control: name }),
+          h('div', { class: 'field' }, h('span', { class: 'field-label' }, t('tunnels.fields.type')), type, typeHint),
+          field({ label: t('visitors.fields.serverName'), hint: t('visitors.fields.serverNameHint'), control: serverName }),
+          field({ label: t('tunnels.fields.secret'), hint: t('visitors.fields.secretHint'), control: secret }),
           h('div', { class: 'form-grid-2' },
-            field({ label: t('visitors.fields.bindAddr'), tomlKey: 'bindAddr', control: bindAddr }),
-            field({ label: t('visitors.fields.bindPort'), tomlKey: 'bindPort', control: bindPort })),
+            field({ label: t('visitors.fields.bindAddr'), control: bindAddr }),
+            field({ label: t('visitors.fields.bindPort'), control: bindPort })),
           h('p', { class: 'field-hint' }, t('visitors.fields.bindHint')),
           h('p', { class: 'field-hint' }, t('visitors.fields.rangeHint')),
           serverPortsField)],

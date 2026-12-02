@@ -40,7 +40,7 @@ const SCHEMA = {
       ],
     },
     {
-      id: 'dashboard',
+      id: 'dashboard', wide: true,
       toggle: { name: 'webEnabled', key: 'webServer.port' },
       fields: [
         { name: 'webPort', key: 'webServer.port', kind: 'number', def: '7500' },
@@ -276,6 +276,7 @@ export default {
       pageHeader({
         title: displayName(iid),
         description: `${t(`instance.type.${inst.type === 'frps' ? 'frps' : 'frpc'}`)}${file ? ` · ${file}` : ''}`,
+        iconName: inst.type === 'frps' ? 'server' : 'laptop',
       }),
       host));
     await mountConfig(host, { params, selector: false });
@@ -326,25 +327,23 @@ async function load(discarded = false) {
   if (!data.exists) top.push(callout({ type: 'info', text: t('config.missingFile', { path: inst.config_path || inst.config || '' }) }));
 
   const sections = SCHEMA[S.type];
-  const basic = sections.filter((s) => !s.advanced).map((s) => sectionFields(s, cfg));
+  const basic = sections.filter((s) => !s.advanced).map((s) => sectionCard(s, cfg));
   const advanced = sections.filter((s) => s.advanced).map((s) => sectionBlock(s, cfg));
 
-  // Paramètres courants réunis dans une seule feuille : les sections se
-  // suivent au lieu de laisser des cartes de hauteurs inégales côte à côte.
-  // Common settings in one sheet: sections follow each other instead of
-  // leaving side-by-side cards with uneven heights.
-  const basicCard = basic.length
-    ? card({ cls: 'config-settings', body: h('div', { class: 'form-sections' }, basic) })
-    : null;
+  // Une carte par section courante, deux par ligne et de même hauteur ; la
+  // carte « Tableau de bord » occupe toute la largeur.
+  // One card per common section, two per row with equal heights; the
+  // "Dashboard" card spans the full width.
+  const cards = basic.length ? h('div', { class: 'config-cards' }, basic) : null;
 
   const advancedSection = h('section', null,
     h('div', { class: 'section-head' },
       h('div', null,
         h('h2', { class: 'section-title' }, t('config.advanced')),
         h('p', { class: 'section-desc' }, t('config.advancedDesc')))),
-    h('div', { class: 'card' }, advanced));
+    h('div', { class: 'advanced-cards' }, advanced));
 
-  S.els.body.replaceChildren(...top, ...[basicCard, advancedSection].filter(Boolean));
+  S.els.body.replaceChildren(...top, ...[cards, advancedSection].filter(Boolean));
   // Référence = le fichier tel qu'il est : une adresse entre crochets, déjà
   // corrigée dans le champ, fait apparaître la barre d'enregistrement
   // Reference = the file as it is: a bracketed address, already fixed in the
@@ -420,10 +419,10 @@ function buildFields(section, cfg) {
       ctrl.disabled = !enabled;
       ctrl.setAttribute('aria-label', label);
       sw.input.addEventListener('change', () => { ctrl.disabled = !sw.input.checked; });
-      grid.append(h('div', { class: 'field' }, sw, h('div', { class: 'field-inline' }, el, h('span', { class: 'field-key' }, f.key))));
+      grid.append(h('div', { class: 'field' }, sw, h('div', { class: 'field-inline' }, el)));
       continue;
     }
-    grid.append(field({ label, hint, tomlKey: f.key, control: el, optional: f.optional }));
+    grid.append(field({ label, hint, control: el, optional: f.optional }));
   }
   fieldEls.push(grid);
 
@@ -437,22 +436,27 @@ function buildFields(section, cfg) {
   return fieldEls;
 }
 
-function sectionFields(section, cfg) {
-  return h('section', { class: 'form-section' },
-    h('div', { class: 'form-section-head' },
-      h('h2', { class: 'form-section-title' }, sectionTitle(section)),
-      h('p', { class: 'form-section-desc' }, sectionDesc(section))),
-    h('div', { class: 'form-stack' }, buildFields(section, cfg)));
+function sectionCard(section, cfg) {
+  return card({
+    title: sectionTitle(section), description: sectionDesc(section),
+    cls: section.wide ? 'config-wide' : '',
+    body: h('div', { class: 'form-stack' }, buildFields(section, cfg)),
+  });
 }
 
 function sectionBlock(section, cfg) {
-  return h('details', { class: 'disclosure' },
-    h('summary', null,
-      icon('chevron-down'),
-      h('span', { class: 'disclosure-text' },
-        h('span', { class: 'disclosure-title' }, sectionTitle(section)),
-        h('span', { class: 'disclosure-desc' }, sectionDesc(section)))),
-    h('div', { class: 'disclosure-body' }, h('div', { class: 'form-stack' }, buildFields(section, cfg))));
+  // Carte repliable : l'en-tête reste visible, le corps prend la forme d'une
+  // carte complète quand la section est déployée.
+  // Collapsible card: the head stays visible, the body becomes a full card
+  // layout when the section is expanded.
+  return h('details', { class: 'card advanced-card' },
+    h('summary', { class: 'card-head advanced-card-head' },
+      h('div', null,
+        h('h2', { class: 'card-title' }, sectionTitle(section)),
+        h('p', { class: 'card-desc' }, sectionDesc(section))),
+      icon('chevron-down')),
+    h('div', { class: 'card-body' },
+      h('div', { class: 'form-stack' }, buildFields(section, cfg))));
 }
 
 async function save() {
