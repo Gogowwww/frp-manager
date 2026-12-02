@@ -5,6 +5,8 @@
 // Server page: frps status and configuration. frps configuration used to live
 // in Settings → Configuration next to frpc's. It has its own page: it is the
 // public server, opened for its port, token, dashboard and clients.
+// Retirée de la navigation en attendant une refonte : ce module reste prêt.
+// Removed from navigation pending a rework: this module is kept ready.
 
 import { t } from '../i18n.js';
 import { store, can, instanceIds, displayName, technicalLabel, statusOf } from '../store.js';

@@ -224,7 +224,11 @@ function serviceCard(iid) {
   if (can('instances.control')) menuItems.push({ label: t('dashboard.rename'), icon: 'edit', onSelect: () => rename(iid) });
   if (can('logs.view')) menuItems.push({ label: t('dashboard.viewLogs'), icon: 'logs', onSelect: () => navigate('logs', { iid }) });
   if (!docker) {
-    if (can('config.read')) menuItems.push({ label: t('dashboard.editConfig'), icon: 'config', onSelect: () => navigate('settings', { s: 'config', iid }) });
+    // La page Serveur est retirée de la navigation : ne pas envoyer un frps
+    // vers Réglages → Configuration, qui ne montre que les frpc.
+    // The Server page is removed from navigation: do not send an frps to
+    // Settings → Configuration, which only shows frpc instances.
+    if (can('config.read') && inst.type !== 'frps') menuItems.push({ label: t('dashboard.editConfig'), icon: 'config', onSelect: () => navigate('settings', { s: 'config', iid }) });
     // Recharger applique la config en vigueur : à chaud pour frpc, par un
     // redémarrage automatique pour frps
     // Reload applies the current config: live for frpc, through an automatic

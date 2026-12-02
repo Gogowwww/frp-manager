@@ -1,3 +1,8 @@
+// Page Réseau retirée de la navigation en attendant une refonte : ce module
+// reste prêt. L'ancienne adresse #/network redirige vers le tableau de bord.
+// Network page removed from navigation pending a rework: this module is kept
+// ready. The old #/network address redirects to the dashboard.
+//
 // ── Page Réseau : débits en direct et données échangées ──────────────────
 // Le serveur lit /proc/net/dev et pousse un relevé toutes les deux secondes ;
 // la page ne fait que l'afficher. Les valeurs sont des octets (base 1000).

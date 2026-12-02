@@ -201,8 +201,10 @@ export async function mountConfig(host, { params = {}, actions, only = null, emp
     sel.addEventListener('change', async () => {
       if (isDirty() && !(await confirmLeave())) { sel.value = S.iid; return; }
       S.iid = sel.value;
-      // La page Serveur garde son adresse #/server?iid=…, Réglages la sienne
-      // The Server page keeps #/server?iid=…, Settings keeps its own address
+      // La page Serveur (conservée hors navigation) utilisait #/server?iid=…,
+      // Réglages garde la sienne.
+      // The Server page (kept out of navigation) used #/server?iid=…, Settings
+      // keeps its own address.
       replaceParams(only === 'frps' ? { iid: S.iid } : { s: 'config', iid: S.iid });
       onInstanceChange?.(S.iid);
       load();

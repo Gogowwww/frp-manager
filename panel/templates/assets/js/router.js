@@ -8,6 +8,10 @@
 const routes = new Map();
 // Anciennes adresses encore valides (favoris) → [page actuelle, paramètres]
 const ALIASES = {
+  // Pages Serveur et Réseau retirées de la navigation, conservées dans pages/
+  // Server and Network pages removed from navigation, kept in pages/
+  server: ['dashboard'],
+  network: ['dashboard'],
   tunnels: ['ports'],
   config: ['settings', { s: 'config' }],
   notifications: ['settings', { s: 'notifications' }],
