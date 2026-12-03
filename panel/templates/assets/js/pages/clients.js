@@ -43,6 +43,22 @@ function formatBytes(value) {
   return `${number} ${t(`clients.units.${units[i]}`)}`;
 }
 
+/** Latence en millisecondes ; « < 1 ms » sous la milliseconde.
+ *  Latency in milliseconds; "< 1 ms" below one millisecond. */
+function formatMs(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  if (n < 1) return '< 1 ms';
+  const digits = n < 10 ? 1 : 0;
+  return `${new Intl.NumberFormat(getLocale(), { maximumFractionDigits: digits }).format(n)} ms`;
+}
+
+/** Taux en pourcentage, une décimale (« 0,0 % »).
+ *  Rate as a percentage, one decimal ("0.0%"). */
+function formatPercent(value) {
+  return `${new Intl.NumberFormat(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value)} %`;
+}
+
 const connectionsText = (count) => t('clients.connections', { count: Number(count) || 0 });
 
 /** Une ligne « ↓ 12,4 Mo » avec son libellé accessible.
@@ -278,6 +294,39 @@ function stateBadge(c) {
     : badge(t('clients.offline'));
 }
 
+/** Latence et part de segments TCP retransmis, lues sur la connexion de
+ *  contrôle ; « — » quand le noyau ne la donne pas (QUIC, ss absent).
+ *  Latency and share of retransmitted TCP segments, read from the control
+ *  connection; "—" when the kernel does not expose it (QUIC, missing ss). */
+function qualityCell(c) {
+  const q = c.quality;
+  const label = t('clients.col.quality');
+  if (!q) return h('td', { class: 'client-quality-cell muted', 'data-label': label, title: t('clients.qualityMissing') }, '—');
+  const loss = Number(q.loss_pct);
+  const known = Number.isFinite(loss);
+  const tone = !known ? '' : loss < 1 ? 'is-good' : loss < 5 ? 'is-warn' : 'is-bad';
+  const title = t('clients.qualityTitle', {
+    rtt: formatMs(q.rtt_ms), jitter: formatMs(q.jitter_ms),
+    retrans: q.retrans, segments: q.segments,
+  });
+  return h('td', { class: 'client-quality-cell', 'data-label': label, title },
+    h('div', { class: 'client-quality' },
+      h('span', { class: 'client-rtt' }, formatMs(q.rtt_ms)),
+      h('span', { class: 'client-jitter' }, `± ${formatMs(q.jitter_ms)}`),
+      known
+        ? h('span', { class: `client-loss ${tone}` }, t('clients.loss', { value: formatPercent(loss) }))
+        : h('span', { class: 'client-loss muted' }, t('clients.lossUnknown'))));
+}
+
+/** Explication de la mesure, ou raison de son absence, sous le tableau.
+ *  Explanation of the measurement, or why it is missing, under the table. */
+function qualityHint(frps) {
+  if (frps.quality === false) {
+    return h('p', { class: 'client-quality-hint' }, icon('info'), t('clients.qualityUnavailable'));
+  }
+  return h('p', { class: 'client-quality-hint' }, icon('info'), t('clients.qualityHint'));
+}
+
 /** Ports hébergés : « 2022 · tcp », ou le domaine pour http et https. */
 function portsCell(c) {
   const ports = c.ports || [];
@@ -300,7 +349,7 @@ function table(frps) {
   }
   const now = Date.now() / 1000;
   const online = clients.filter((c) => c.online).length;
-  const head = ['client', 'address', 'version', 'ports', 'traffic', 'last'].map((key) => {
+  const head = ['client', 'address', 'quality', 'version', 'ports', 'traffic', 'last'].map((key) => {
     const cls = key === 'traffic' || key === 'last' ? `client-${key}-head` : null;
     return h('th', cls ? { class: cls } : null, t(`clients.col.${key}`));
   });
@@ -322,7 +371,7 @@ function table(frps) {
     const detailId = `client-detail-${index}`;
     const detail = details
       ? h('tr', { class: 'client-detail-row', id: detailId, hidden: !expanded },
-        h('td', { colspan: '6' }, details))
+        h('td', { colspan: '7' }, details))
       : null;
     const main = h('tr', { class: 'client-row' },
       h('td', { class: 'client-cell' },
@@ -335,6 +384,7 @@ function table(frps) {
       h('td', { class: 'client-address-cell', 'data-label': t('clients.col.address') },
         h('span', { class: 'mono' }, c.ip || '—'),
         h('div', null, stateBadge(c))),
+      qualityCell(c),
       h('td', { class: 'client-version-cell', 'data-label': t('clients.col.version') },
         c.version ? h('span', { class: 'mono' }, `v${c.version}`) : h('span', { class: 'muted' }, '—'),
         c.protocol ? h('div', null, badge(t('clients.protocol', { protocol: c.protocol }))) : ''),
@@ -352,7 +402,8 @@ function table(frps) {
       h('div', { class: 'fw-table-wrap client-table-wrap' },
         h('table', { class: 'fw-table client-table' },
           h('thead', null, h('tr', null, head)),
-          h('tbody', null, clients.map((c, i) => row(c, i)))))));
+          h('tbody', null, clients.map((c, i) => row(c, i))))),
+      qualityHint(frps)));
 }
 
 function body(frps) {

@@ -258,11 +258,14 @@ func init() {
 		detectFrp(false)
 		allowed := userInstances(c.currentUser())
 		out := []J{}
+		// Une seule lecture de ss pour tous les frps de la page.
+		// A single ss read for every frps on the page.
+		sockets, qualityOK := tcpSocketInfos()
 		for _, inst := range frpsInstances() {
 			if allowed != nil && !allowed[inst.ID] {
 				continue
 			}
-			entry := J{"iid": inst.ID, "reachable": false, "error": "", "needs_dashboard": false, "clients": []frpsClient{}}
+			entry := J{"iid": inst.ID, "reachable": false, "error": "", "needs_dashboard": false, "quality": false, "clients": []frpsClient{}}
 			text, ok := frpsConfigText(inst)
 			var conf map[string]any
 			if !ok || toml.Unmarshal([]byte(text), &conf) != nil || conf == nil {
@@ -292,6 +295,10 @@ func init() {
 				continue
 			}
 			entry["reachable"] = true
+			if qualityOK {
+				attachClientQuality(clients, frpsConfigBindPort(conf), sockets)
+				entry["quality"] = true
+			}
 			entry["clients"] = clients
 			out = append(out, entry)
 		}

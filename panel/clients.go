@@ -61,6 +61,9 @@ type frpsClient struct {
 	TodayIn     int64 `json:"todayIn"`
 	TodayOut    int64 `json:"todayOut"`
 	Connections int64 `json:"connections"`
+	// Mesures TCP de la connexion de contrôle (page Clients) / TCP measurements
+	// of the control connection (Clients page)
+	Quality *clientQuality `json:"quality,omitempty"`
 }
 
 // pyInt64 : compteur JSON de frps → int64, sans passer par un flottant qui
