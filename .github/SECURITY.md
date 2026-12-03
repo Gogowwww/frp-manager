@@ -41,11 +41,14 @@ soon as possible. The report is credited in the release notes if you wish.
 - The system: no command passed to a shell with user input, service and
   container names allow-listed, configurations validated (TOML parsed) and
   confined to frp's configuration directories, archives extracted without
-  `extractall` (paths, links and size checked).
+  `extractall` (paths, links and size checked). Log files read by the panel
+  (including a custom `log.to`) are confined to the frp log directory, after
+  resolving symlinks.
 - The supply chain: frp archives checked against the SHA-256 published with
   each fatedier/frp release; third-party mirrors (ghproxy, ghfast, gh-proxy)
   can be disabled and are never used without a checksum; the panel update
-  archive is checked against its published SHA-256.
+  archive is checked against its published SHA-256 and its detached Ed25519
+  signature, whose public key is embedded in the binary.
 
 **What the panel does not protect**
 
@@ -98,9 +101,10 @@ soon as possible. The report is credited in the release notes if you wish.
 - **Single sign-on trusts the identity provider**: whoever controls its
   accounts or groups controls who signs in (and with which role, if roles follow
   the groups). The ID token is received straight from the provider's token
-  endpoint over HTTPS, so its signature is not checked (OpenID Connect Core
-  §3.1.3.7); its issuer, audience, expiry and nonce are. Accounts are linked by
-  email only when the provider marks the email as verified.
+  endpoint over HTTPS; its signature is also checked against the provider's
+  JWKS (asymmetric algorithms only), then its issuer, audience, expiry and
+  nonce. Accounts are linked by email only when the provider marks the email as
+  verified.
 - **Passkeys (WebAuthn)**: adding one requires the account password; signing
   in requires user verification by the device (biometrics or PIN). The panel
   checks the challenge (single use, 5 minutes), the origin, the domain the

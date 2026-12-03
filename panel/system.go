@@ -251,6 +251,24 @@ func runHost(args []string, timeout time.Duration, input *string) (bool, string,
 	return execCmd(args, timeout, input)
 }
 
+// hostRealPath : chemin réel côté hôte en mode Docker, sur le système local
+// sinon. Chaîne vide si le chemin ne peut pas être résolu : l'appelant refuse
+// alors la lecture.
+// hostRealPath: real path on the host in Docker mode, on the local system
+// otherwise. Empty when the path cannot be resolved: callers then refuse to
+// read it.
+func hostRealPath(p string) string {
+	if !dockerEnv {
+		return realPath(p)
+	}
+	ok, out, _ := runHost([]string{"realpath", "-m", "--", p}, 8*time.Second, nil)
+	out = strings.TrimSpace(out)
+	if !ok || out == "" {
+		return ""
+	}
+	return out
+}
+
 // hostReadFile : fichier de l'hôte (ok=false si absent ou illisible).
 func hostReadFile(p string) (string, bool) {
 	if !dockerEnv {
@@ -474,8 +492,13 @@ func liveLogLines(ctx context.Context, l Lang, inst *Instance, source string, hi
 				send(l.M("[frp-manager] aucun fichier de log connu pour cette instance", "[frp-manager] no known log file for this instance"))
 				return
 			}
+			logPath, ok := safeLogPath(inst.Log)
+			if !ok {
+				send(l.M("[frp-manager] fichier de log hors du dossier autorisé", "[frp-manager] log file outside the allowed directory"))
+				return
+			}
 			// -F : suit le fichier même après une rotation des logs
-			commandLines(ctx, []string{"tail", fmt.Sprintf("-n%d", history), "-F", inst.Log}, send)
+			commandLines(ctx, []string{"tail", fmt.Sprintf("-n%d", history), "-F", logPath}, send)
 		case inst.Source == "standalone":
 			// Sortie du programme lancé par le panel, à la place du journal systemd
 			// Output of the program run by the panel, instead of the systemd journal

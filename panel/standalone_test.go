@@ -105,6 +105,64 @@ func TestFrpLogFile(t *testing.T) {
 	}
 }
 
+func TestSafeLogPath(t *testing.T) {
+	savedDir, savedDocker := frpLogDir, dockerEnv
+	t.Cleanup(func() { frpLogDir, dockerEnv = savedDir, savedDocker })
+	frpLogDir = t.TempDir()
+	dockerEnv = false
+	inside := filepath.Join(frpLogDir, "frpc.log")
+	if got, ok := safeLogPath(inside); !ok || got != realPath(inside) {
+		t.Fatalf("log autorisé refusé : %q %v", got, ok)
+	}
+	outside := filepath.Join(t.TempDir(), "secret.log")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{outside, filepath.Join(frpLogDir, "..", "secret.log"), ""} {
+		if got, ok := safeLogPath(p); ok {
+			t.Errorf("%q accepté : %q", p, got)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(frpLogDir, "lien.log")); err == nil {
+		if got, ok := safeLogPath(filepath.Join(frpLogDir, "lien.log")); ok {
+			t.Errorf("lien symbolique sortant accepté : %q", got)
+		}
+	}
+	insideTarget := filepath.Join(frpLogDir, "cible.log")
+	if err := os.WriteFile(insideTarget, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(insideTarget, filepath.Join(frpLogDir, "lien-interne.log")); err == nil {
+		if _, ok := safeLogPath(filepath.Join(frpLogDir, "lien-interne.log")); !ok {
+			t.Error("lien symbolique interne refusé")
+		}
+	}
+	broken := filepath.Join(frpLogDir, "lien-casse.log")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "absent.log"), broken); err == nil {
+		if got, ok := safeLogPath(broken); ok {
+			t.Errorf("lien symbolique cassé accepté : %q", got)
+		}
+	}
+}
+
+func TestLogsRejectPathOutsideLogDir(t *testing.T) {
+	e := setup(t)
+	savedDir, savedDocker := frpLogDir, dockerEnv
+	t.Cleanup(func() { frpLogDir, dockerEnv = savedDir, savedDocker })
+	frpLogDir = t.TempDir()
+	dockerEnv = false
+	secret := filepath.Join(t.TempDir(), "secret.log")
+	if err := os.WriteFile(secret, []byte("TOP-SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setDiscovery(map[string]*Instance{"frpc": {ID: "frpc", Type: "frpc", Source: "systemd", Service: "frpc", Log: secret}})
+	r := e.owner().get("/api/logs/frpc?source=file")
+	content, _ := r.json()["content"].(string)
+	if strings.Contains(content, "TOP-SECRET") || !strings.Contains(content, "hors du dossier autorisé") {
+		t.Fatalf("%d %q", r.code, content)
+	}
+}
+
 func TestRestartDelay(t *testing.T) {
 	want := []time.Duration{2 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,
 		32 * time.Second, 60 * time.Second, 60 * time.Second}

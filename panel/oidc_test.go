@@ -3,6 +3,8 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -16,27 +18,43 @@ import (
 )
 
 type fakeIdP struct {
-	srv      *httptest.Server
-	issuer   string
-	mu       sync.Mutex
-	claims   map[string]any
-	userinfo map[string]any
-	tokens   []url.Values
-	basic    [][2]string
+	srv           *httptest.Server
+	issuer        string
+	mu            sync.Mutex
+	claims        map[string]any
+	userinfo      map[string]any
+	tokens        []url.Values
+	basic         [][2]string
+	key           ed25519.PrivateKey
+	pub           ed25519.PublicKey
+	kid           string
+	tokenOverride string
 }
 
-func jwtOf(claims map[string]any) string {
+func (idp *fakeIdP) jwtOf(claims map[string]any) string {
 	enc := func(v any) string { b, _ := json.Marshal(v); return base64.RawURLEncoding.EncodeToString(b) }
-	return enc(map[string]any{"alg": "RS256"}) + "." + enc(claims) + ".c2lnbmF0dXJl"
+	header := enc(map[string]any{"alg": "EdDSA", "kid": idp.kid, "typ": "JWT"})
+	payload := enc(claims)
+	sig := ed25519.Sign(idp.key, []byte(header+"."+payload))
+	return header + "." + payload + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
 func newIdP(t *testing.T) *fakeIdP {
-	idp := &fakeIdP{}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idp := &fakeIdP{key: key, pub: pub, kid: "test-key"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/realms/test/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"issuer": idp.issuer, "authorization_endpoint": idp.issuer + "/auth",
 			"token_endpoint": idp.issuer + "/token", "userinfo_endpoint": idp.issuer + "/userinfo",
-			"token_endpoint_auth_methods_supported": []string{"client_secret_basic"}})
+			"jwks_uri": idp.issuer + "/jwks", "token_endpoint_auth_methods_supported": []string{"client_secret_basic"}})
+	})
+	mux.HandleFunc("/realms/test/jwks", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"keys": []any{map[string]any{
+			"kty": "OKP", "crv": "Ed25519", "kid": idp.kid, "use": "sig", "alg": "EdDSA",
+			"x": base64.RawURLEncoding.EncodeToString(idp.pub)}}})
 	})
 	mux.HandleFunc("/realms/test/token", func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
@@ -45,8 +63,13 @@ func newIdP(t *testing.T) *fakeIdP {
 		idp.tokens = append(idp.tokens, r.PostForm)
 		idp.basic = append(idp.basic, [2]string{u, p})
 		claims := idp.claims
+		override := idp.tokenOverride
 		idp.mu.Unlock()
-		json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "id_token": jwtOf(claims)})
+		token := override
+		if token == "" {
+			token = idp.jwtOf(claims)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "id_token": token})
 	})
 	mux.HandleFunc("/realms/test/userinfo", func(w http.ResponseWriter, r *http.Request) {
 		idp.mu.Lock()
@@ -72,6 +95,9 @@ func oidcSetup(t *testing.T, extra J) (*testEnv, *fakeIdP) {
 	oidcMetaMu.Lock()
 	oidcMeta = map[string]oidcMetaEntry{}
 	oidcMetaMu.Unlock()
+	oidcJWKSMu.Lock()
+	oidcJWKS = map[string]oidcJWKSEntry{}
+	oidcJWKSMu.Unlock()
 	oc := map[string]any{"enabled": true, "issuer": idp.issuer, "client_id": "frpm", "client_secret": "s3cret"}
 	for k, v := range extra {
 		oc[k] = v
@@ -235,6 +261,35 @@ func TestOIDCBadIDToken(t *testing.T) {
 			t.Fatalf("%v : %q", claims, code)
 		}
 		expectCode(t, c.get("/api/me"), 401)
+	}
+}
+
+func TestOIDCRejectsInvalidIDTokenSignature(t *testing.T) {
+	for _, mode := range []string{"tampered", "none", "unknown-kid"} {
+		t.Run(mode, func(t *testing.T) {
+			e, idp := oidcSetup(t, J{"auto_create": true})
+			c := e.client()
+			q := oidcStart(t, c, idp)
+			claims := map[string]any{"iss": idp.issuer, "aud": "frpm", "sub": "u-1",
+				"exp": float64(time.Now().Unix() + 300), "nonce": q.Get("nonce")}
+			good := idp.jwtOf(claims)
+			parts := strings.Split(good, ".")
+			switch mode {
+			case "tampered":
+				idp.tokenOverride = parts[0] + "." + parts[1] + "." + b64url([]byte("mauvais"))
+			case "none":
+				idp.tokenOverride = b64url([]byte(`{"alg":"none"}`)) + "." + parts[1] + "."
+			case "unknown-kid":
+				header := b64url([]byte(`{"alg":"EdDSA","kid":"inconnu"}`))
+				sig := ed25519.Sign(idp.key, []byte(header+"."+parts[1]))
+				idp.tokenOverride = header + "." + parts[1] + "." + b64url(sig)
+			}
+			r := c.get("/auth/oidc/callback?code=abc&state=" + url.QueryEscape(q.Get("state")))
+			if errorOf(r) != "claims" {
+				t.Fatalf("jeton accepté : %d %s", r.code, r.text())
+			}
+			expectCode(t, c.get("/api/me"), 401)
+		})
 	}
 }
 

@@ -88,7 +88,7 @@ frp 是通过 TOML 文件配置的单个二进制文件。手动运行没有问�
 - **OpenID Connect**：使用带 PKCE 的授权码流程、`state` 和 `nonce`；校验 ID 令牌的签发者、受众和有效期；账户按提供商和主体关联，或按提供商验证过的电子邮件关联。
 - **Web 加固**：每次更改都校验 CSRF 令牌，使用 HttpOnly / SameSite=Strict / Secure Cookie、Content-Security-Policy、X-Frame-Options 和 Referrer-Policy。
 - **系统加固**：不会用用户输入拼接 shell 命令；服务和容器名称使用白名单；配置限制在 frp 的目录内；安全解压归档。
-- **供应链**：frp 归档和面板更新都会对照发布的 SHA-256 校验；第三方镜像（ghproxy、ghfast、gh-proxy）可以禁用，且没有校验和时绝不使用。
+- **供应链**：frp 归档对照发布的 SHA-256 校验；面板更新对照发布的 SHA-256 以及内嵌于二进制的公钥所验证的独立 Ed25519 签名；第三方镜像（ghproxy、ghfast、gh-proxy）可以禁用，且没有校验和时绝不使用。
 
 > **Docker 警告**：独立模式（`docker-compose.yml`）只添加 `NET_ADMIN` 能力，用于防火墙：控制面板的人可以修改机器的网络规则。不会挂载主机的任何内容，也没有 `privileged` 模式或 Docker socket。部署前请阅读[安装指南的 Docker 部分](https://frp-manager.org/zh/docs/installation/)。
 

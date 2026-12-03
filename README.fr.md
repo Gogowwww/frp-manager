@@ -88,7 +88,7 @@ Le panel contrôle des ports exposés et tourne en root : il est verrouillé par
 - **OpenID Connect** : flux « authorization code » avec PKCE, `state` et `nonce` ; émetteur, audience et expiration du jeton d'identité vérifiés ; comptes liés par fournisseur et sujet, ou par un e-mail vérifié par le fournisseur.
 - **Durcissement web** : jeton CSRF sur chaque modification, cookies HttpOnly / SameSite=Strict / Secure, Content-Security-Policy, X-Frame-Options, Referrer-Policy.
 - **Durcissement système** : aucune commande shell construite à partir d'une saisie, noms de services et de conteneurs sur liste blanche, configurations confinées aux dossiers de frp, extraction d'archives sécurisée.
-- **Chaîne d'approvisionnement** : archives frp et mises à jour du panel vérifiées par leur somme SHA-256 publiée ; miroirs tiers (ghproxy, ghfast, gh-proxy) désactivables et jamais utilisés sans somme de contrôle.
+- **Chaîne d'approvisionnement** : archives frp vérifiées par leur somme SHA-256 publiée ; mises à jour du panel vérifiées par leur somme SHA-256 et une signature Ed25519 détachée dont la clé publique est embarquée dans le binaire ; miroirs tiers (ghproxy, ghfast, gh-proxy) désactivables et jamais utilisés sans somme de contrôle.
 
 > **Avertissement Docker** : le mode autonome (`docker-compose.yml`) n'ajoute que la capacité `NET_ADMIN`, pour le pare-feu : qui contrôle le panel peut modifier les règles réseau de la machine. Rien de l'hôte n'est monté, et il n'y a ni mode `privileged` ni socket Docker. Lisez [la section Docker du guide d'installation](https://frp-manager.org/fr/docs/installation/#docker-et-portainer) avant de le déployer.
 

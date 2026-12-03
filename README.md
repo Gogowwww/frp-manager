@@ -88,7 +88,7 @@ The panel controls exposed ports and runs as root, so it is locked down by defau
 - **OpenID Connect**: authorization code flow with PKCE, `state` and `nonce`; the ID token's issuer, audience and expiry are checked; accounts are linked by provider and subject, or by an email the provider has verified.
 - **Web hardening**: CSRF token on every change, HttpOnly / SameSite=Strict / Secure cookies, Content-Security-Policy, X-Frame-Options, Referrer-Policy.
 - **System hardening**: no shell commands built from user input, allow-listed service and container names, configs confined to frp's directories, safe archive extraction.
-- **Supply chain**: frp archives and panel updates checked against their published SHA-256; third-party mirrors (ghproxy, ghfast, gh-proxy) can be disabled and are never used without a checksum.
+- **Supply chain**: frp archives checked against their published SHA-256; panel updates checked against their published SHA-256 and a detached Ed25519 signature whose public key is embedded in the binary; third-party mirrors (ghproxy, ghfast, gh-proxy) can be disabled and are never used without a checksum.
 
 > **Docker warning**: the standalone mode (`docker-compose.yml`) only adds the `NET_ADMIN` capability, for the firewall: whoever controls the panel can change the machine's network rules. Nothing of the host is mounted, and there is no `privileged` mode or Docker socket. Read [the Docker section of the installation guide](https://frp-manager.org/docs/installation/#docker-and-portainer) before deploying it.
 

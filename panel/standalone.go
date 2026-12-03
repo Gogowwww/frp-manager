@@ -163,6 +163,69 @@ func frpLogFile(conf, id string) string {
 	return filepath.Join(frpLogDir, id+".log")
 }
 
+// logRealPath : chemin réel d'un fichier de log, ou "" si un lien symbolique
+// est cassé ou si le dossier parent n'existe pas. Un lien cassé est refusé (et
+// pas pris pour le lien lui-même) : il pourrait être remplacé plus tard par un
+// fichier sensible. Côté hôte en mode Docker, readlink puis realpath font le
+// travail dans le bon espace de noms.
+// logRealPath: real path of a log file, or "" when a symlink is broken or the
+// parent directory is missing. A broken symlink is rejected (not mistaken for
+// the link itself): it could later be replaced by a sensitive file. On the host
+// in Docker mode, readlink then realpath do the work in the right namespace.
+func logRealPath(p string) string {
+	if dockerEnv {
+		if ok, out, _ := runHost([]string{"readlink", "--", p}, 8*time.Second, nil); ok {
+			if target := strings.TrimSpace(out); target != "" {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(p), target)
+				}
+				return hostRealPath(target)
+			}
+		}
+		return hostRealPath(p)
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return ""
+	}
+	dir, base := filepath.Split(abs)
+	realDir, err := filepath.EvalSymlinks(filepath.Clean(dir))
+	if err != nil {
+		return ""
+	}
+	if fi, err := os.Lstat(abs); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			real, err := filepath.EvalSymlinks(abs)
+			if err != nil {
+				return ""
+			}
+			return real
+		}
+	} else if !os.IsNotExist(err) {
+		return ""
+	}
+	return filepath.Join(realDir, base)
+}
+
+// safeLogPath : chemin réel d'un fichier de log que le panel accepte de lire.
+// log.to peut être modifié dans une config : seuls les fichiers sous frpLogDir
+// sont lus, jamais un autre fichier du système. Les liens symboliques sont
+// résolus (côté hôte en mode Docker) avant la comparaison.
+// safeLogPath: real path of a log file the panel agrees to read. log.to can be
+// changed in a config: only files under frpLogDir are read, never another system
+// file. Symlinks are resolved (on the host in Docker mode) before comparison.
+func safeLogPath(p string) (string, bool) {
+	if strings.TrimSpace(p) == "" {
+		return "", false
+	}
+	root := hostRealPath(frpLogDir)
+	real := logRealPath(p)
+	if root == "" || real == "" || !within(real, root) {
+		return "", false
+	}
+	return real, true
+}
+
 func consoleLog(id string) string { return filepath.Join(frpLogDir, id+".console.log") }
 
 // standaloneInstances : une instance par config frps*/frpc* des dossiers de

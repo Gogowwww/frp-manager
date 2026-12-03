@@ -5,7 +5,9 @@ package main
 
 import (
 	"archive/zip"
+	"crypto/ed25519"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,11 +84,65 @@ func githubCached(key string, fetch func() []string, fresh bool) []string {
 // ── Releases du panel ───────────────────────────────────────────────────────
 
 const (
-	panelChecksumAsset = "frp-manager.zip.sha256" // somme SHA-256 de frp-manager.zip
-	panelZipMaxBytes   = 100 << 20
-	panelZipMaxUnpack  = 300 << 20
-	panelZipMaxMembers = 2000
+	panelChecksumAsset     = "frp-manager.zip.sha256" // somme SHA-256 de frp-manager.zip
+	panelSignatureAsset    = "frp-manager.zip.sig"    // signature Ed25519 détachée de l'archive
+	panelSignatureMaxBytes = 1024
+	panelZipMaxBytes       = 100 << 20
+	panelZipMaxUnpack      = 300 << 20
+	panelZipMaxMembers     = 2000
 )
+
+// Clé publique Ed25519 (base64 standard) qui authentifie les archives de mise à
+// jour. La clé privée ne quitte jamais le secret CI UPDATE_SIGNING_KEY. Changer
+// de clé demande une release signée avec l'ancienne, sinon les panels installés
+// refusent la suivante : la clé se remplace donc en même temps que le code.
+// Ed25519 public key (standard base64) authenticating panel update archives. The
+// private key only lives in the UPDATE_SIGNING_KEY CI secret. Rotating it needs
+// a release signed with the old one, otherwise installed panels reject the next
+// update: the key is replaced together with the code.
+var panelUpdatePublicKeyB64 = "sD/jPXL5m8sbt8sg7qYt279ut70gvcdqzeBjUvtKLxI="
+
+func panelUpdateKey() ed25519.PublicKey {
+	b, err := base64.StdEncoding.DecodeString(panelUpdatePublicKeyB64)
+	if err != nil || len(b) != ed25519.PublicKeySize {
+		return nil
+	}
+	return ed25519.PublicKey(b)
+}
+
+// verifyPanelSignature : archive signée par la clé de mise à jour. La signature
+// est brute (64 octets), telle que produite par « openssl pkeyutl -sign -rawin ».
+// verifyPanelSignature: archive signed by the update key. The signature is raw
+// (64 bytes), as produced by "openssl pkeyutl -sign -rawin".
+func verifyPanelSignature(pub ed25519.PublicKey, archive string, sig []byte) bool {
+	if len(pub) != ed25519.PublicKeySize || len(sig) != ed25519.SignatureSize {
+		return false
+	}
+	data, err := os.ReadFile(archive)
+	if err != nil {
+		return false
+	}
+	return ed25519.Verify(pub, data, sig)
+}
+
+func fetchPanelSignature(url string) ([]byte, error) {
+	resp, err := httpGet(url, 30*time.Second, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	sig, err := io.ReadAll(io.LimitReader(resp.Body, panelSignatureMaxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(sig) != ed25519.SignatureSize {
+		return nil, fmt.Errorf("signature of %d bytes (expected %d)", len(sig), ed25519.SignatureSize)
+	}
+	return sig, nil
+}
 
 // fetchPanelRelease : release cible du panel (JSON de l'API), ou nil. Canal
 // stable : la release « latest ». Canal pré-release : la version la plus
@@ -135,7 +191,7 @@ func fetchPanelRelease(l Lang, includePre bool) (map[string]any, error) {
 // pré-release).
 func panelWebRelease(tag, latest string) map[string]any {
 	var assets []any
-	for _, name := range []string{"frp-manager.zip", panelChecksumAsset} {
+	for _, name := range []string{"frp-manager.zip", panelChecksumAsset, panelSignatureAsset} {
 		assets = append(assets, map[string]any{"name": name,
 			"browser_download_url": "https://github.com/" + panelGitHubRepo + "/releases/download/" + tag + "/" + name})
 	}
@@ -344,7 +400,7 @@ func runPanelUpdate(l Lang, prerelease bool) {
 			fmt.Sprintf("[ERROR] %s is not newer than v%s: nothing to do.", tag, panelVersion)))
 		return
 	}
-	zipURL, sumURL := "", ""
+	zipURL, sumURL, sigURL := "", "", ""
 	for _, item := range listv(data, "assets") {
 		a, _ := item.(map[string]any)
 		name := str(a, "name", "")
@@ -352,10 +408,28 @@ func runPanelUpdate(l Lang, prerelease bool) {
 			zipURL = str(a, "browser_download_url", "")
 		} else if name == panelChecksumAsset {
 			sumURL = str(a, "browser_download_url", "")
+		} else if name == panelSignatureAsset {
+			sigURL = str(a, "browser_download_url", "")
 		}
 	}
 	if zipURL == "" {
 		logf(l.M("[ERROR] Aucun asset .zip trouvé dans la release.", "[ERROR] No .zip asset found in the release."))
+		return
+	}
+	key := panelUpdateKey()
+	if key == nil {
+		logf(l.M("[ERROR] Clé publique de mise à jour absente ou invalide : mise à jour annulée",
+			"[ERROR] Update public key missing or invalid: update cancelled"))
+		return
+	}
+	if sigURL == "" {
+		logf(l.M("[ERROR] Pas de signature publiée pour cette release : mise à jour annulée",
+			"[ERROR] No signature published for this release: update cancelled"))
+		return
+	}
+	sig, err := fetchPanelSignature(sigURL)
+	if err != nil {
+		logf(l.M("[ERROR] Signature illisible : "+err.Error(), "[ERROR] Unreadable signature: "+err.Error()))
 		return
 	}
 	// Le binaire remplace celui qui tourne : jamais sans somme de contrôle
@@ -387,6 +461,12 @@ func runPanelUpdate(l Lang, prerelease bool) {
 		return
 	}
 	logf(l.M("[OK] Somme SHA-256 vérifiée", "[OK] SHA-256 verified"))
+	if !verifyPanelSignature(key, tmp, sig) {
+		logf(l.M("[ERROR] Signature Ed25519 invalide : mise à jour annulée",
+			"[ERROR] Invalid Ed25519 signature: update cancelled"))
+		return
+	}
+	logf(l.M("[OK] Signature Ed25519 vérifiée", "[OK] Ed25519 signature verified"))
 	logf(l.M("[INFO] Extraction…", "[INFO] Extracting…"))
 	zr, err := zip.OpenReader(tmp)
 	if err != nil {

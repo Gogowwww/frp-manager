@@ -479,12 +479,17 @@ func init() {
 			return
 		}
 		if c.Query("source") == "file" {
+			logPath, allowed := safeLogPath(inst.Log)
+			if !allowed {
+				c.JSON(J{"ok": true, "content": c.M("[frp-manager] fichier de log hors du dossier autorisé", "[frp-manager] log file outside the allowed directory")})
+				return
+			}
 			// runHost : en mode Docker, le fichier de log est sur l'hôte
-			ok, out, e := runHost([]string{"tail", "-n200", inst.Log}, 15*time.Second, nil)
+			ok, out, e := runHost([]string{"tail", "-n200", logPath}, 15*time.Second, nil)
 			if !ok {
 				out = e
 				if out == "" {
-					out = c.M("Fichier illisible : "+inst.Log, "Unreadable file: "+inst.Log)
+					out = c.M("Fichier illisible : "+logPath, "Unreadable file: "+logPath)
 				}
 			}
 			c.JSON(J{"ok": true, "content": validUTF8(out)})
