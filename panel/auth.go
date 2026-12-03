@@ -659,6 +659,30 @@ func truncRunes(s string, n int) string {
 	return string(r[:n])
 }
 
+// setupToken : jeton exigé par /setup tant qu'aucun mot de passe n'existe. Il
+// est créé au démarrage et effacé dès que le compte propriétaire est créé.
+func setupToken() string { return str(cfg(), "setup_token", "") }
+
+// ensureSetupToken : crée le jeton d'installation au premier démarrage (ou
+// l'efface si le panel est déjà configuré). Un panel exposé sans mot de passe
+// n'est plus prenable par le premier visiteur : il faut le jeton du journal.
+func ensureSetupToken() {
+	if str(cfg(), "password_hash", "") != "" {
+		if setupToken() != "" {
+			if _, err := cfgUpdate(Cfg{"setup_token": ""}); err != nil {
+				log.Printf("[WARN] %s", systemLang().M("Jeton d'installation non effacé : "+err.Error(), "Setup token not cleared: "+err.Error()))
+			}
+		}
+		return
+	}
+	if setupToken() != "" {
+		return
+	}
+	if _, err := cfgUpdate(Cfg{"setup_token": tokenHex(16)}); err != nil {
+		log.Printf("[WARN] %s", systemLang().M("Jeton d'installation non enregistré : "+err.Error(), "Setup token not saved: "+err.Error()))
+	}
+}
+
 func init() {
 	route("GET /login", "login_page", func(c *Ctx) {
 		if c.currentUser() != nil {
@@ -740,9 +764,22 @@ func init() {
 	})
 
 	// Crée l'identifiant et le mot de passe, une seule fois : dès qu'un mot de
-	// passe existe, cette route refuse tout.
+	// passe existe, cette route refuse tout. Le jeton d'installation, affiché
+	// dans le journal, empêche le premier visiteur d'un panel exposé de prendre
+	// la main.
 	route("POST /api/setup", "api_setup", func(c *Ctx) {
 		data := c.Body()
+		if !needsSetup() {
+			c.Fail(http.StatusConflict, c.M("Le panel est déjà configuré.", "The panel is already set up."))
+			return
+		}
+		want := setupToken()
+		sent := pyStrDefault(data, "setup_token")
+		if want == "" || subtle.ConstantTimeCompare([]byte(sent), []byte(want)) != 1 {
+			c.Fail(http.StatusForbidden, c.M("Jeton d'installation absent ou invalide. Il est affiché dans le journal du panel : journalctl -u frp-manager.",
+				"Missing or invalid setup token. It is shown in the panel log: journalctl -u frp-manager."))
+			return
+		}
 		user := strings.TrimSpace(pyStrDefault(data, "username"))
 		pw := pyStrDefault(data, "password")
 		if !usernameRe.MatchString(user) || utf8.RuneCountInString(user) > 64 {
@@ -762,7 +799,7 @@ func init() {
 		// Statistiques anonymes : case de la configuration initiale, décochée par défaut
 		// Anonymous statistics: initial setup checkbox, unchecked by default
 		stats := truthy(data["anonymous_stats"])
-		_, err := cfgUpdate(Cfg{"username": user, "password_hash": hashPassword(pw), "anonymous_stats": stats})
+		_, err := cfgUpdate(Cfg{"username": user, "password_hash": hashPassword(pw), "anonymous_stats": stats, "setup_token": ""})
 		setupMu.Unlock()
 		if err == nil && stats {
 			go sendStats()

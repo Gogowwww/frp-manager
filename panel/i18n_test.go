@@ -60,7 +60,7 @@ func TestAcceptLanguageFallback(t *testing.T) {
 func TestSetupValidationInEnglish(t *testing.T) {
 	e := setup(t)
 	c := e.client()
-	r := c.do("POST", "/api/setup", J{"username": "admin", "password": "court"}, map[string]string{"X-CSRF-Token": c.token(), "X-Lang": "en"})
+	r := c.do("POST", "/api/setup", J{"username": "admin", "password": "court", "setup_token": testSetupToken}, map[string]string{"X-CSRF-Token": c.token(), "X-Lang": "en"})
 	if r.code != 400 || !strings.Contains(r.json()["msg"].(string), "at least 12 characters") {
 		t.Fatalf("%d %s", r.code, r.text())
 	}

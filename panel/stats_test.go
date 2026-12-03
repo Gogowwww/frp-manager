@@ -117,7 +117,7 @@ func TestStatsChoiceAtSetupAndInSettings(t *testing.T) {
 	e := setup(t)
 	got, mu := statsReceiver(t)
 	c := e.client()
-	expectCode(t, c.post("/api/setup", J{"username": "moi", "password": testPassword}), 200)
+	expectCode(t, c.setupAccount(J{"username": "moi", "password": testPassword}), 200)
 	if e.savedConfig()["anonymous_stats"] != false {
 		t.Fatal("activé sans accord")
 	}
@@ -135,7 +135,7 @@ func TestStatsChoiceAtSetupAndInSettings(t *testing.T) {
 
 	other := setup(t)
 	got2, mu2 := statsReceiver(t)
-	expectCode(t, other.client().post("/api/setup", J{"username": "moi", "password": testPassword, "anonymous_stats": true}), 200)
+	expectCode(t, other.client().setupAccount(J{"username": "moi", "password": testPassword, "anonymous_stats": true}), 200)
 	defer waitStatsSent(t, got2, mu2)
 	if other.savedConfig()["anonymous_stats"] != true {
 		t.Fatal("case de la configuration initiale ignorée")

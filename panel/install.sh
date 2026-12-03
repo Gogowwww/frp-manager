@@ -64,6 +64,11 @@ random_port() {
 
 valid_port() { [[ "$1" =~ ^[0-9]{1,5}$ ]] && (( 10#$1 >= 1 && 10#$1 <= 65535 )); }
 
+# Jeton frp : 16 octets aléatoires en hexadécimal (32 caractères).
+random_token() {
+    od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
+}
+
 choose_frps_port() {
     local suggested answer
     suggested=$(random_port)
@@ -141,6 +146,7 @@ After=network.target
 
 [Service]
 Type=simple
+Environment=GODEBUG=multipathtcp=0
 Restart=on-failure
 RestartSec=5s
 WorkingDirectory=${INSTALL_DIR}
@@ -173,6 +179,16 @@ title "$(m "Configs frp par défaut (/etc/frp)" "Default frp configs (/etc/frp)"
 
 mkdir -p "$FRP_CONF_DIR"
 
+# Jeton partagé par frps et frpc : celui de frps.toml s'il existe déjà, sinon
+# un jeton aléatoire. « changeme » n'est plus écrit par défaut.
+# Token shared by frps and frpc: frps.toml's if it already exists, otherwise a
+# random one. "changeme" is no longer written by default.
+FRP_TOKEN=""
+if [[ -f "$FRP_CONF_DIR/frps.toml" ]]; then
+    FRP_TOKEN=$(sed -n 's/^[[:space:]]*auth\.token[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$FRP_CONF_DIR/frps.toml" | head -n1)
+fi
+[[ -n "$FRP_TOKEN" ]] || FRP_TOKEN=$(random_token)
+
 if [[ -f "$FRP_CONF_DIR/frps.toml" ]]; then
     ok "$(m "frps.toml existe déjà — conservé." "frps.toml already exists: kept.")"
 else
@@ -182,7 +198,7 @@ bindAddr = "0.0.0.0"
 bindPort = ${FRPS_PORT_CREATED}
 
 auth.method = "token"
-auth.token = "changeme"
+auth.token = "${FRP_TOKEN}"
 
 log.to = "/var/log/frp/frps.log"
 log.level = "info"
@@ -194,18 +210,28 @@ fi
 if [[ -f "$FRP_CONF_DIR/frpc.toml" ]]; then
     ok "$(m "frpc.toml existe déjà — conservé." "frpc.toml already exists: kept.")"
 else
-    cat > "$FRP_CONF_DIR/frpc.toml" <<'EOF'
+    cat > "$FRP_CONF_DIR/frpc.toml" <<EOF
 serverAddr = ""
 serverPort = 7000
 
 auth.method = "token"
-auth.token = "changeme"
+auth.token = "${FRP_TOKEN}"
 
 log.to = "/var/log/frp/frpc.log"
 log.level = "info"
 log.maxDays = 3
 EOF
     ok "$(m "Config par défaut créée :" "Default config created:") $FRP_CONF_DIR/frpc.toml"
+fi
+
+# Les configs frp contiennent le jeton d'authentification : lisibles par root
+# seulement, y compris après une mise à jour qui les a conservées.
+# frp configs hold the auth token: root-only, including after an upgrade that
+# kept existing files.
+chmod 600 "$FRP_CONF_DIR/frps.toml" "$FRP_CONF_DIR/frpc.toml" 2>/dev/null || true
+if grep -q 'auth.token = "changeme"' "$FRP_CONF_DIR/frps.toml" 2>/dev/null; then
+    warn "$(m "Le token frp de frps.toml vaut encore « changeme » : remplacez-le avant de démarrer frps, et reportez le même token dans frpc.toml." \
+              "The frp token in frps.toml is still “changeme”: replace it before starting frps, and use the same token in frpc.toml.")"
 fi
 
 title "$(m "Services systemd : frps & frpc" "systemd services: frps & frpc")"
@@ -217,6 +243,7 @@ After=network.target
 
 [Service]
 Type=simple
+Environment=GODEBUG=multipathtcp=0
 Restart=on-failure
 RestartSec=5s
 ExecStart=/usr/local/bin/frps -c ${FRP_CONF_DIR}/frps.toml
@@ -234,6 +261,7 @@ After=network.target
 
 [Service]
 Type=simple
+Environment=GODEBUG=multipathtcp=0
 Restart=on-failure
 RestartSec=5s
 ExecStart=/usr/local/bin/frpc -c ${FRP_CONF_DIR}/frpc.toml
@@ -243,6 +271,18 @@ LimitNOFILE=1048576
 WantedBy=multi-user.target
 EOF
 ok "$(m "Service frpc.service créé." "frpc.service created.")"
+
+# Installations antérieures : l'unité frps/frpc existante n'est pas réécrite,
+# un drop-in y ajoute la désactivation de MPTCP (CVE-2026-98432).
+# Earlier installs: the existing frps/frpc unit is not rewritten; a drop-in
+# adds the MPTCP opt-out (CVE-2026-98432).
+for u in frps frpc; do
+    mkdir -p "/etc/systemd/system/${u}.service.d"
+    cat > "/etc/systemd/system/${u}.service.d/10-mptcp.conf" <<'EOF'
+[Service]
+Environment=GODEBUG=multipathtcp=0
+EOF
+done
 
 warn "$(m "frps/frpc installés mais NON activés/démarrés — gérez-les depuis le panel." \
           "frps/frpc installed but NOT enabled/started: manage them from the panel.")"
@@ -263,12 +303,14 @@ fi
 LOCAL_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")
 PROTO="https"
 BIND_HOST="127.0.0.1"
+SETUP_TOKEN=""
 # Le panel crée sa config au premier démarrage : on lui laisse un instant
 for _ in 1 2 3 4 5; do [[ -f /etc/frp-manager/frp-manager.json ]] && break; sleep 1; done
 if [[ -f /etc/frp-manager/frp-manager.json ]]; then
     grep -Eq '"ssl_enabled": *false' /etc/frp-manager/frp-manager.json && SSL_EN=false || SSL_EN=true
     BIND_HOST=$(sed -n 's/.*"bind_host": *"\([^"]*\)".*/\1/p' /etc/frp-manager/frp-manager.json | head -n1)
     BIND_HOST="${BIND_HOST:-0.0.0.0}"
+    SETUP_TOKEN=$(sed -n 's/.*"setup_token": *"\([^"]*\)".*/\1/p' /etc/frp-manager/frp-manager.json | head -n1)
     [[ "$SSL_EN" == "false" ]] && PROTO="http"
 fi
 if [[ "$BIND_HOST" == "127.0.0.1" || "$BIND_HOST" == "::1" ]]; then
@@ -290,8 +332,8 @@ echo -e "  $(m "Interface web :" "Web interface:") ${BOLD}${PANEL_URL}${RESET}"
 [[ "$PROTO" == "https" ]] && echo -e "  ${YELLOW}$(m "Certificat auto-signé : acceptez l'avertissement du navigateur." \
                                                      "Self-signed certificate: accept the browser warning.")${RESET}"
 if [[ "$BIND_HOST" != "127.0.0.1" && "$BIND_HOST" != "::1" ]]; then
-    echo -e "  ${YELLOW}$(m "Joignable depuis le réseau (0.0.0.0) : créez l'identifiant administrateur sans attendre, puis filtrez l'accès (pare-feu, VPN)." \
-                                                   "Reachable from the network (0.0.0.0): create the administrator account right away, then filter access (firewall, VPN).")${RESET}"
+    echo -e "  ${YELLOW}$(m "Joignable depuis le réseau (0.0.0.0) : le jeton d'installation est exigé pour créer l'identifiant. Filtrez ensuite l'accès (pare-feu, VPN)." \
+                                                   "Reachable from the network (0.0.0.0): the setup token is required to create the login. Then filter access (firewall, VPN).")${RESET}"
 fi
 if [[ "$PANEL_URL" == *"127.0.0.1"* ]]; then
     echo -e "  ${YELLOW}$(m "Le panel n'écoute que sur cette machine (127.0.0.1)." "The panel only listens on this machine (127.0.0.1).")${RESET}"
@@ -300,8 +342,13 @@ if [[ "$PANEL_URL" == *"127.0.0.1"* ]]; then
     echo -e "  $(m "dans Réglages ou dans /etc/frp-manager/frp-manager.json, puis redémarrez le panel." \
                    "in Settings or in /etc/frp-manager/frp-manager.json, then restart the panel.")"
 fi
-echo -e "  $(m "Première ouverture : créez l'identifiant administrateur (12 caractères minimum)." \
-               "First launch: create the administrator account (12 characters minimum).")"
+echo -e "  $(m "Première ouverture : créez l'identifiant administrateur avec le jeton ci-dessous (12 caractères minimum)." \
+               "First launch: create the administrator account with the token below (12 characters minimum).")"
+if [[ -n "$SETUP_TOKEN" ]]; then
+    echo -e "  $(m "Jeton d'installation :" "Setup token:") ${BOLD}${SETUP_TOKEN}${RESET}"
+else
+    echo -e "  $(m "Jeton d'installation :" "Setup token:") ${CYAN}journalctl -u frp-manager${RESET}"
+fi
 echo ""
 echo -e "  $(m "Config panel  :" "Panel config  :") ${CYAN}/etc/frp-manager/frp-manager.json${RESET}"
 echo -e "  $(m "Journaux      :" "Logs          :") ${CYAN}${LOG_DIR}/${RESET}"

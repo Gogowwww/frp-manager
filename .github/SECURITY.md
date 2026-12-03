@@ -31,7 +31,8 @@ soon as possible. The report is credited in the release notes if you wish.
 **What the panel protects**
 
 - Access to the interface and the API: username and password required (initial
-  setup enforced on first launch), password hashed with argon2id (at most two
+  setup enforced on first launch, unlocked by a setup token printed in the
+  journal), password hashed with argon2id (at most two
   hashes computed at once), login attempts limited per IP, HttpOnly / SameSite=Strict / Secure
   (over HTTPS) sessions, CSRF token on every request that changes something.
 - The administrator's browser: strict Content-Security-Policy for scripts
@@ -73,7 +74,12 @@ soon as possible. The report is credited in the release notes if you wish.
   that going back to plain HTTP will make the panel unreachable until the
   browser's entry expires (or is cleared).
 - frp tokens are stored in plain text in the TOML files, as frp requires; the
-  configuration editor shows them to administrators.
+  configuration editor shows them to administrators. New installs generate a
+  random token and write the frp configs as root-only (0600).
+- **The kernel**: the panel disables MPTCP on its listener and for frps/frpc
+  (CVE-2026-98432), but that is only defense in depth. A kernel with the fix
+  (5.10.272, 5.15.223, 6.1.190, 6.6.159, 6.12.113, 6.18.56, 7.2.10, 7.3 or
+  later) is still required.
 - **Port assigned by the server**: frpc only gives it through its local
   dashboard (its web API). The "Show the assigned port" button on the Ports
   page turns it on in `frpc.toml`, after a confirmation: it listens on
@@ -108,8 +114,8 @@ soon as possible. The report is credited in the release notes if you wish.
 1. A new install listens on `0.0.0.0`. Set `bind_host` to `127.0.0.1` (or
    `FRP_MANAGER_HOST=127.0.0.1` with Docker) to keep it on the machine, and
    reach it through an SSH tunnel, a VPN or a reverse proxy.
-2. If it stays open to the network, create the account right away and filter
-   access by IP.
+2. If it stays open to the network, create the account right away with the
+   setup token shown by `journalctl -u frp-manager`, and filter access by IP.
 3. Use a long, unique password, and a long, unique frp token per server.
 4. Disable third-party mirrors (Settings → Panel access) if github.com is
    reachable for you.

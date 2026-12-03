@@ -42,6 +42,9 @@ services:
 
     environment:
       - FRP_MANAGER_PORT=8765
+      # MPTCP désactivé pour le panel et frps/frpc (CVE-2026-98432).
+      # MPTCP disabled for the panel and frps/frpc (CVE-2026-98432).
+      - GODEBUG=multipathtcp=0
       # Le panel écoute sur 0.0.0.0 par défaut (joignable depuis le réseau).
       # Pour le limiter à cette machine : FRP_MANAGER_HOST=127.0.0.1
       # The panel listens on 0.0.0.0 by default (reachable from the network).

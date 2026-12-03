@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -115,6 +116,12 @@ func main() {
 		}
 	}
 	ensureManagerConfig()
+	ensureSetupToken()
+	// Le mode autonome vérifie ses configs dans ensureStandaloneConfigs.
+	// Standalone mode checks its configs in ensureStandaloneConfigs.
+	if !standalone {
+		warnDefaultFrpTokens()
+	}
 	initServer()
 
 	host := panelBindHost()
@@ -139,9 +146,12 @@ func main() {
 	if needsSetup() {
 		log.Printf("[INFO] %s", l.M("Aucun mot de passe : ouvrez le panel pour créer l'identifiant administrateur.",
 			"No password: open the panel to create the administrator login."))
+		if tok := setupToken(); tok != "" {
+			log.Printf("[INFO] %s", l.M("Jeton d'installation : "+tok, "Setup token: "+tok))
+		}
 		if host != "127.0.0.1" && host != "::1" && host != "localhost" {
-			log.Printf("[WARN] %s", l.M("Le panel écoute sur "+host+" sans mot de passe : la première personne qui l'ouvre choisit les identifiants. Configurez-le sans attendre.",
-				"The panel listens on "+host+" without a password: the first person who opens it chooses the login. Set it up right away."))
+			log.Printf("[WARN] %s", l.M("Le panel écoute sur "+host+" sans mot de passe : configurez-le sans attendre. Le jeton d'installation est exigé.",
+				"The panel listens on "+host+" without a password: set it up right away. The setup token is required."))
 		}
 	}
 	if !mirrorsAllowed() {
@@ -172,13 +182,27 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          log.New(discardTLSNoise{}, "", 0),
 	}
-	var err error
+	ln, err := panelListener(addr)
+	if err != nil {
+		log.Fatalf("[ERROR] %v", err)
+	}
 	if tc != nil {
-		err = srv.ListenAndServeTLS("", "")
+		err = srv.ServeTLS(ln, "", "")
 	} else {
-		err = srv.ListenAndServe()
+		err = srv.Serve(ln)
 	}
 	log.Fatalf("[ERROR] %v", err)
+}
+
+// panelListener : écoute du panel avec MPTCP désactivé. Depuis Go 1.24, les
+// listeners Go activent MPTCP par défaut sous Linux ; l'exploit RCE démontré de
+// CVE-2026-98432 (use-after-free du noyau IPv4/TCP) vise justement un listener
+// MPTCP. Le patch noyau reste la vraie correction ; ceci retire le vecteur
+// démontré, comme GODEBUG=multipathtcp=0 pour frps et frpc.
+func panelListener(addr string) (net.Listener, error) {
+	lc := net.ListenConfig{}
+	lc.SetMultipathTCP(false)
+	return lc.Listen(context.Background(), "tcp", addr)
 }
 
 // discardTLSNoise : les poignées de main TLS refusées (certificat auto-signé

@@ -20,6 +20,9 @@ import (
 
 const testPassword = "correct horse battery staple"
 
+// Jeton d'installation des tests : sans lui, /api/setup refuse (403).
+const testSetupToken = "0123456789abcdef0123456789abcdef"
+
 type testEnv struct {
 	t   *testing.T
 	dir string
@@ -57,7 +60,9 @@ func setup(t *testing.T) *testEnv {
 		return false, "", args[0] + ": command not found"
 	}
 	setDiscovery(nil)
-	setCfg(defaultManagerConfig())
+	c := defaultManagerConfig()
+	c["setup_token"] = testSetupToken
+	setCfg(c)
 	loginMu.Lock()
 	loginFailures = map[string]*loginFailure{}
 	loginMu.Unlock()
@@ -221,8 +226,14 @@ func (c *client) send(method, path string, body any) response {
 }
 
 func (c *client) post(path string, body any) response { return c.send("POST", path, body) }
-func (c *client) put(path string, body any) response  { return c.send("PUT", path, body) }
-func (c *client) del(path string) response            { return c.send("DELETE", path, nil) }
+
+// setupAccount : POST /api/setup avec le jeton d'installation des tests.
+func (c *client) setupAccount(body J) response {
+	body["setup_token"] = testSetupToken
+	return c.post("/api/setup", body)
+}
+func (c *client) put(path string, body any) response { return c.send("PUT", path, body) }
+func (c *client) del(path string) response           { return c.send("DELETE", path, nil) }
 
 func (c *client) login(username, password string) response {
 	return c.post("/api/login", J{"username": username, "password": password})

@@ -251,9 +251,15 @@ var (
 	stopTimeout  = 8 * time.Second
 	startObserve = 800 * time.Millisecond
 
-	// frpCommand : commande lancée pour une instance. Remplaçable (tests).
-	// frpCommand: command run for an instance. Replaceable (tests).
-	frpCommand = func(inst *Instance) *exec.Cmd { return exec.Command(inst.Binary, "-c", inst.Config) }
+	// frpCommand : commande lancée pour une instance. MPTCP est désactivé pour
+	// frps/frpc (CVE-2026-98432), même si le panel a été lancé sans GODEBUG.
+	// frpCommand: command run for an instance. MPTCP is disabled for frps/frpc
+	// (CVE-2026-98432), even when the panel was started without GODEBUG.
+	frpCommand = func(inst *Instance) *exec.Cmd {
+		cmd := exec.Command(inst.Binary, "-c", inst.Config)
+		cmd.Env = multipathTCPEnv(os.Environ())
+		return cmd
+	}
 )
 
 func procFor(id string) *frpProc {
@@ -560,6 +566,7 @@ func standaloneBoot() {
 // FRPS_BIND_PORT, otherwise on a random port as with install.sh, and gets a
 // random token.
 func ensureStandaloneConfigs(l Lang) {
+	warnDefaultFrpTokens()
 	st := loadState()
 	if truthy(st["standalone_configs"]) {
 		return
@@ -576,7 +583,6 @@ func ensureStandaloneConfigs(l Lang) {
 		if bin == "frps" {
 			port := frpsBindPort(os.Getenv("FRPS_BIND_PORT"))
 			content = strings.Replace(content, "bindPort = 7000", "bindPort = "+strconv.Itoa(port), 1)
-			content = strings.Replace(content, `auth.token = "changeme"`, `auth.token = "`+tokenHex(16)+`"`, 1)
 		}
 		conf := filepath.Join(frpConfDir, bin+".toml")
 		if err := os.WriteFile(conf, []byte(content), 0o600); err != nil {

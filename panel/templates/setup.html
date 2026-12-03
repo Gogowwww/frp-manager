@@ -32,12 +32,17 @@
     </div>
     <form class="card auth-form" id="setup-form" novalidate>
       <div class="field">
+        <label class="field-label" for="setup-token" data-i18n="setup.token"></label>
+        <input class="input" id="setup-token" name="setup_token" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus>
+        <p class="field-hint" data-i18n="setup.tokenHint"></p>
+      </div>
+      <div class="field">
         <label class="field-label" for="username" data-i18n="setup.username"></label>
         <input class="input" id="username" name="username" value="admin" maxlength="64" autocomplete="username" autocapitalize="off" spellcheck="false" required>
       </div>
       <div class="field">
         <label class="field-label" for="password" data-i18n="setup.password"></label>
-        <input class="input" id="password" name="password" type="password" minlength="12" autocomplete="new-password" required autofocus>
+        <input class="input" id="password" name="password" type="password" minlength="12" autocomplete="new-password" required>
         <p class="field-hint" data-i18n="setup.passwordHint"></p>
       </div>
       <div class="field">
@@ -72,8 +77,10 @@
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const token = form.setup_token.value.trim();
     const username = form.username.value.trim();
     const password = form.password.value;
+    if (!token) { error.textContent = t('setup.tokenMissing'); return; }
     if (!username) { error.textContent = t('setup.usernameMissing'); return; }
     if (password.length < MIN_LENGTH) { error.textContent = t('setup.tooShort', { n: MIN_LENGTH }); return; }
     if (password !== form.confirm.value) { error.textContent = t('setup.mismatch'); return; }
@@ -84,7 +91,7 @@
       const r = await fetch('/api/setup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken(), 'X-Lang': getLocale() },
-        body: JSON.stringify({ username, password, anonymous_stats: form.anonymous_stats.checked }),
+        body: JSON.stringify({ setup_token: token, username, password, anonymous_stats: form.anonymous_stats.checked }),
       });
       const d = await r.json();
       if (d.ok || r.status === 409) { location.href = '/'; return; }

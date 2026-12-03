@@ -379,6 +379,12 @@ func TestCreateInstanceSystemd(t *testing.T) {
 	if bind := tomlInt(def["bindPort"]); bind < 10000 || bind == tomlInt(srv["bindPort"]) || str(mapv(def, "auth"), "token", "") == "changeme" {
 		t.Fatalf("frps-d : %v", def)
 	}
+	// frpc par défaut : jeton aléatoire lui aussi, jamais « changeme »
+	// Default frpc: random token too, never "changeme"
+	frpcDef := must(parseFrpConfig(defaultConfigs["frpc"]))
+	if tok := str(mapv(frpcDef, "auth"), "token", ""); tok == "changeme" || len(tok) != 32 {
+		t.Fatalf("frpc par défaut : jeton %q", tok)
+	}
 
 	// Copie de frpc : connexion gardée, tunnels retirés, tableau de bord déplacé
 	// Copy of frpc: connection kept, tunnels removed, dashboard moved

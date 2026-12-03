@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -77,7 +78,20 @@ func init() {
 const defaultFrpsConfig = "bindAddr = \"0.0.0.0\"\nbindPort = 7000\n\nauth.method = \"token\"\nauth.token = \"changeme\"\n\nlog.to = \"/var/log/frp/frps.log\"\nlog.level = \"info\"\nlog.maxDays = 3\n"
 const defaultFrpcConfig = "serverAddr = \"\"\nserverPort = 7000\n\nauth.method = \"token\"\nauth.token = \"changeme\"\n\nlog.to = \"/var/log/frp/frpc.log\"\nlog.level = \"info\"\nlog.maxDays = 3\n"
 
-var defaultConfigs = map[string]string{"frps": defaultFrpsConfig, "frpc": defaultFrpcConfig}
+// Les configs par défaut affichées ou écrites quand aucune n'existe portent un
+// jeton tiré au hasard, jamais « changeme » : les sauvegarder telles quelles ne
+// crée pas un relais ouvert. frps et frpc partagent ce jeton de départ ; un
+// nouveau frps reçoit ensuite le sien (newInstanceConfig).
+// The default configs shown or written when none exists carry a random token,
+// never "changeme": saving them as is does not create an open relay. frps and
+// frpc share that starting token; a new frps then gets its own
+// (newInstanceConfig).
+var defaultFrpToken = tokenHex(16)
+
+var defaultConfigs = map[string]string{
+	"frps": strings.Replace(defaultFrpsConfig, `auth.token = "changeme"`, `auth.token = "`+defaultFrpToken+`"`, 1),
+	"frpc": strings.Replace(defaultFrpcConfig, `auth.token = "changeme"`, `auth.token = "`+defaultFrpToken+`"`, 1),
+}
 
 // ── État (/var/lib/frp-manager/state.json) ──────────────────────────────────
 
@@ -151,6 +165,67 @@ func runProcess(args []string, timeout time.Duration, input *string) (bool, stri
 		}
 	}
 	return err == nil, strings.TrimSpace(out.String()), strings.TrimSpace(errb.String())
+}
+
+// multipathTCPEnv : environnement où GODEBUG contient multipathtcp=0, les
+// autres réglages GODEBUG étant conservés. Les programmes frp lancés par le
+// panel écoutent en Go : depuis Go 1.24, MPTCP est actif par défaut sur les
+// listeners Linux (CVE-2026-98432). Les unités systemd et l'image Docker posent
+// aussi ce réglage ; ceci couvre les processus lancés directement par le panel.
+func multipathTCPEnv(env []string) []string {
+	out := make([]string, 0, len(env)+1)
+	found := false
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "GODEBUG=") {
+			out = append(out, kv)
+			continue
+		}
+		found = true
+		settings := strings.Split(strings.TrimPrefix(kv, "GODEBUG="), ",")
+		kept := make([]string, 0, len(settings)+1)
+		replaced := false
+		for _, s := range settings {
+			if s == "" {
+				continue
+			}
+			if strings.HasPrefix(s, "multipathtcp=") {
+				if !replaced {
+					kept = append(kept, "multipathtcp=0")
+					replaced = true
+				}
+				continue
+			}
+			kept = append(kept, s)
+		}
+		if !replaced {
+			kept = append(kept, "multipathtcp=0")
+		}
+		out = append(out, "GODEBUG="+strings.Join(kept, ","))
+	}
+	if !found {
+		out = append(out, "GODEBUG=multipathtcp=0")
+	}
+	return out
+}
+
+// warnDefaultFrpTokens : signale les configs frp qui utilisent encore le jeton
+// par défaut « changeme » (installation antérieure), sans les modifier : le
+// jeton de frps et celui de frpc doivent rester identiques.
+// warnDefaultFrpTokens: reports frp configs still using the default
+// "changeme" token (older install), without changing them: the frps and frpc
+// tokens must stay identical.
+func warnDefaultFrpTokens() {
+	for _, bin := range []string{"frps", "frpc"} {
+		conf := filepath.Join(frpConfDir, bin+".toml")
+		b, err := os.ReadFile(conf)
+		if err != nil {
+			continue
+		}
+		if bytes.Contains(b, []byte(`auth.token = "changeme"`)) {
+			log.Printf("[WARN] %s", systemLang().M("Le jeton frp de "+conf+" vaut encore « changeme » : remplacez-le (le même pour frps et frpc).",
+				"The frp token in "+conf+" is still “changeme”: replace it (same token for frps and frpc)."))
+		}
+	}
 }
 
 // runCmd : dans Docker, nsenter atteint le systemd/journalctl/ufw de l'hôte.

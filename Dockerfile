@@ -7,7 +7,9 @@
 # --target binaries exporte les binaires des trois architectures (archive de release) :
 #   docker buildx build --target binaries --output type=local,dest=dist/bin .
 
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS source
+# Go 1.26.11 : dernier correctif de la branche, épinglé (CVE stdlib).
+# Go 1.26.11: latest patch of the branch, pinned (stdlib CVEs).
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS source
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -95,7 +97,14 @@ RUN apk add --no-cache ca-certificates util-linux-misc tzdata nftables iproute2-
 COPY --from=build /out/frp-manager /usr/local/bin/frp-manager
 COPY --from=frp /out/ /opt/frp-manager/bin/
 ARG PANEL_VERSION=unknown
-ENV PANEL_DOCKER_VERSION=${PANEL_VERSION} DOCKER_MODE=true
+# MPTCP désactivé pour le panel et pour frps/frpc (CVE-2026-98432). Le panel
+# désactive aussi MPTCP sur son propre listener (panelListener) et sur les
+# processus frp qu'il lance (multipathTCPEnv).
+# MPTCP disabled for the panel and for frps/frpc (CVE-2026-98432). The panel
+# also disables MPTCP on its own listener (panelListener) and on the frp
+# processes it starts (multipathTCPEnv).
+ENV PANEL_DOCKER_VERSION=${PANEL_VERSION} DOCKER_MODE=true \
+    GODEBUG=multipathtcp=0
 # source : GitHub relie le package ghcr.io au dépôt (onglet Packages du dépôt) ;
 # les workflows posent les mêmes annotations sur l'index multi-architecture.
 LABEL org.opencontainers.image.source="https://github.com/Gogowwww/frp-manager" \

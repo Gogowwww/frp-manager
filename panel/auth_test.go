@@ -171,23 +171,40 @@ func TestSetupRequiredWithoutPassword(t *testing.T) {
 
 func TestSetupEnforcesMinLength(t *testing.T) {
 	e := setup(t)
-	expectCode(t, e.client().post("/api/setup", J{"username": "admin", "password": "trop court"}), 400)
+	expectCode(t, e.client().setupAccount(J{"username": "admin", "password": "trop court"}), 400)
 	if !needsSetup() {
 		t.Fatal("configuré")
+	}
+}
+
+func TestSetupRequiresToken(t *testing.T) {
+	e := setup(t)
+	c := e.client()
+	expectCode(t, c.post("/api/setup", J{"username": "admin", "password": testPassword}), 403)
+	if !needsSetup() {
+		t.Fatal("configuré sans jeton")
+	}
+	expectCode(t, c.post("/api/setup", J{"username": "admin", "password": testPassword, "setup_token": "faux"}), 403)
+	if !needsSetup() {
+		t.Fatal("configuré avec un mauvais jeton")
+	}
+	expectCode(t, c.setupAccount(J{"username": "admin", "password": testPassword}), 200)
+	if tok := setupToken(); tok != "" {
+		t.Fatalf("jeton non effacé : %q", tok)
 	}
 }
 
 func TestSetupCreatesAccountOnce(t *testing.T) {
 	e := setup(t)
 	c := e.client()
-	expectCode(t, c.post("/api/setup", J{"username": "moi", "password": testPassword}), 200)
+	expectCode(t, c.setupAccount(J{"username": "moi", "password": testPassword}), 200)
 	if needsSetup() || e.savedConfig()["username"] != "moi" {
 		t.Fatal("compte non créé")
 	}
 	expectCode(t, c.get("/api/manager/config"), 200) // connecté d'office
 	// Une seconde tentative (autre navigateur) est refusée et la page disparaît
 	other := e.client()
-	expectCode(t, other.post("/api/setup", J{"username": "pirate", "password": strings.Repeat("x", 20)}), 409)
+	expectCode(t, other.setupAccount(J{"username": "pirate", "password": strings.Repeat("x", 20)}), 409)
 	expectCode(t, other.get("/setup"), 302)
 	if e.savedConfig()["username"] != "moi" {
 		t.Fatal("compte remplacé")

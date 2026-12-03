@@ -26,6 +26,11 @@ random_port() {
     echo 7000
 }
 
+# Jeton frp : 16 octets aléatoires en hexadécimal (32 caractères).
+new_token() {
+    od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
+}
+
 # Machines abonnées à l'ancien dépôt apt (forgejo.gogow.fr) : la source passe sur
 # apt.frp-manager.org et la clé est remplacée par celle du paquet. Rien n'est
 # touché si l'ancienne adresse n'apparaît dans aucun fichier de source.
@@ -60,6 +65,7 @@ After=network.target
 
 [Service]
 Type=simple
+Environment=GODEBUG=multipathtcp=0
 Restart=on-failure
 RestartSec=5s
 ExecStart=/usr/local/bin/$1 -c /etc/frp/$1.toml
@@ -88,6 +94,16 @@ if [ "$1" = configure ]; then
     [ -e /etc/systemd/system/frps.service ] || unit frps server > /etc/systemd/system/frps.service
     [ -e /etc/systemd/system/frpc.service ] || unit frpc client > /etc/systemd/system/frpc.service
 
+    # Jeton partagé par frps et frpc : celui de frps.toml s'il existe déjà,
+    # sinon un jeton aléatoire. « changeme » n'est plus écrit par défaut.
+    # Token shared by frps and frpc: frps.toml's if it already exists,
+    # otherwise a random one. "changeme" is no longer written by default.
+    frp_token=$(new_token)
+    if [ -e /etc/frp/frps.toml ]; then
+        existing=$(sed -n 's/^[[:space:]]*auth\.token[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' /etc/frp/frps.toml | head -n 1)
+        if [ -n "$existing" ]; then frp_token=$existing; fi
+    fi
+
     if [ ! -e /etc/frp/frps.toml ]; then
         case "${FRPS_BIND_PORT:-random}" in
             random) port=$(random_port) ;;
@@ -98,7 +114,7 @@ bindAddr = "0.0.0.0"
 bindPort = $port
 
 auth.method = "token"
-auth.token = "changeme"
+auth.token = "$frp_token"
 
 log.to = "/var/log/frp/frps.log"
 log.level = "info"
@@ -108,18 +124,40 @@ EOF
           "frp-manager: frps listening port: $port (open it in the firewall, set it as serverPort on frpc clients)."
     fi
     if [ ! -e /etc/frp/frpc.toml ]; then
-        cat > /etc/frp/frpc.toml <<'EOF'
+        cat > /etc/frp/frpc.toml <<EOF
 serverAddr = ""
 serverPort = 7000
 
 auth.method = "token"
-auth.token = "changeme"
+auth.token = "$frp_token"
 
 log.to = "/var/log/frp/frpc.log"
 log.level = "info"
 log.maxDays = 3
 EOF
     fi
+
+    # Les configs frp contiennent le jeton d'authentification : lisibles par
+    # root seulement, y compris après une mise à jour qui les a conservées.
+    # frp configs hold the auth token: root-only, including after an upgrade
+    # that kept existing files.
+    chmod 600 /etc/frp/frps.toml /etc/frp/frpc.toml 2>/dev/null || true
+    if grep -q 'auth.token = "changeme"' /etc/frp/frps.toml 2>/dev/null; then
+        m "frp-manager : le token frp de frps.toml vaut encore « changeme » : remplacez-le avant de démarrer frps, et reportez le même token dans frpc.toml." \
+          "frp-manager: the frp token in frps.toml is still “changeme”: replace it before starting frps, and use the same token in frpc.toml."
+    fi
+
+    # Installations antérieures : l'unité frps/frpc existante n'est pas
+    # réécrite, un drop-in y ajoute la désactivation de MPTCP (CVE-2026-98432).
+    # Earlier installs: the existing frps/frpc unit is not rewritten; a drop-in
+    # adds the MPTCP opt-out (CVE-2026-98432).
+    for u in frps frpc; do
+        mkdir -p "/etc/systemd/system/${u}.service.d"
+        cat > "/etc/systemd/system/${u}.service.d/10-mptcp.conf" <<'EOF'
+[Service]
+Environment=GODEBUG=multipathtcp=0
+EOF
+    done
 
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
@@ -135,9 +173,22 @@ EOF
                  "frp-manager: frp not downloaded (network?): install it from Settings → Updates."
     fi
 
+    setup_token=""
+    i=0
+    while [ $i -lt 10 ] && [ ! -f /etc/frp-manager/frp-manager.json ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    if [ -f /etc/frp-manager/frp-manager.json ]; then
+        setup_token=$(sed -n 's/.*"setup_token": *"\([^"]*\)".*/\1/p' /etc/frp-manager/frp-manager.json | head -n 1)
+    fi
     if [ -z "$2" ]; then
-        m "frp-manager : panel sur https://127.0.0.1:8765 (première ouverture : créez l'identifiant administrateur)." \
-          "frp-manager: panel at https://127.0.0.1:8765 (first visit: create the administrator account)."
+        m "frp-manager : panel sur https://<serveur>:8765 (première ouverture : créez l'identifiant administrateur)." \
+          "frp-manager: panel at https://<server>:8765 (first visit: create the administrator account)."
+    fi
+    if [ -n "$setup_token" ]; then
+        m "frp-manager : jeton d'installation : $setup_token (aussi dans journalctl -u frp-manager)." \
+          "frp-manager: setup token: $setup_token (also in journalctl -u frp-manager)."
     fi
 fi
 

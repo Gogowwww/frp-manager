@@ -534,7 +534,7 @@ func TestReinstallService(t *testing.T) {
 	if !strings.Contains(string(unit), exec) || !strings.Contains(string(unit), "Description=frp client (frpc)") {
 		t.Fatalf("unité :\n%s", unit)
 	}
-	if b, _ := os.ReadFile(filepath.Join(frpConfDir, "frpc.toml")); string(b) != defaultFrpcConfig {
+	if b, _ := os.ReadFile(filepath.Join(frpConfDir, "frpc.toml")); string(b) != defaultConfigs["frpc"] || strings.Contains(string(b), "changeme") {
 		t.Fatalf("config : %q", b)
 	}
 	if downloads != 1 {

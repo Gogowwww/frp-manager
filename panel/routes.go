@@ -561,7 +561,7 @@ func init() {
 			// tant qu'une configuration en garde encore (fichier non réécrit).
 			// Server profiles removed from the interface: the key stays hidden
 			// while a configuration still holds it (file not rewritten).
-			case "password_hash", "secret_key", "webhooks", "users", "oidc", "firewall", ownerPasskeysKey, "sessions", removedServerProfilesKey:
+			case "password_hash", "secret_key", "setup_token", "webhooks", "users", "oidc", "firewall", ownerPasskeysKey, "sessions", removedServerProfilesKey:
 			default:
 				safe[k] = v
 			}
@@ -1237,6 +1237,7 @@ After=network.target
 
 [Service]
 Type=simple
+Environment=GODEBUG=multipathtcp=0
 Restart=on-failure
 RestartSec=5s
 ExecStart=%s -c %s
