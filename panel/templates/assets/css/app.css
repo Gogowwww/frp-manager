@@ -729,12 +729,14 @@ code, kbd, pre { font-family: var(--font-mono); font-size: .92em; }
 .form-grid[data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .form-grid[data-cols="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 /* Une carte de configuration à moitié de largeur ne garde pas trois colonnes :
-   le bouton « Aléatoire » ne laisse alors pas la place à un port à quatre
-   chiffres. Une carte étroite reste à deux colonnes, puis à une. */
+   le bouton « Aléatoire » ne laisse alors pas la place à un port à cinq
+   chiffres, pourtant le défaut (10000 à 32767). Une fenêtre de 1440 px donne
+   une carte d'environ 564 px : le seuil la fait passer à deux colonnes. */
 /* A half-width configuration card does not keep three columns: the "Random"
-   button then leaves no room for a four-digit port. A narrow card stays at two
-   columns, then one. */
-@container (max-width: 560px) {
+   button then leaves no room for a five-digit port, although that is the
+   default (10000 to 32767). A 1440 px window gives a card of about 564 px: the
+   threshold makes it use two columns. */
+@container (max-width: 600px) {
   .config-cards .form-grid[data-cols="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container (max-width: 380px) {
