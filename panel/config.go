@@ -100,6 +100,10 @@ func defaultManagerConfig() Cfg {
 		// Sessions ouvertes (sessions.go) : identifiant → compte, adresse et navigateur
 		// Open sessions (sessions.go): identifier → account, address and browser
 		"sessions": Cfg{},
+		// Jetons par compte (tokens.go) : identifiant → fiche, secret haché
+		// Per-account tokens (tokens.go): identifier → record, hashed secret
+		"api_tokens":  Cfg{},
+		"login_links": Cfg{},
 	}
 }
 

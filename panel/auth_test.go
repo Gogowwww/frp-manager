@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"net/http"
 	"os"
 	"runtime"
 	"strconv"
@@ -303,10 +304,24 @@ func TestSessionCookieFlags(t *testing.T) {
 	defer func() { sessionCookieSecure = saved }()
 	sessionCookieSecure = true
 	ck := e.client().get("/login").header.Get("Set-Cookie")
-	for _, want := range []string{"HttpOnly", "SameSite=Strict", "Secure"} {
+	// Lax : un lien venu d'un autre site garde la session, sans l'envoyer sur
+	// les POST d'un autre site (le jeton CSRF reste exigé).
+	// Lax: a link from another site keeps the session, without sending it on
+	// another site's POSTs (the CSRF token is still required).
+	for _, want := range []string{"HttpOnly", "SameSite=Lax", "Secure"} {
 		if !strings.Contains(ck, want) {
 			t.Fatalf("cookie sans %s : %s", want, ck)
 		}
+	}
+
+	// Cookie permanent (après connexion) : même attribut.
+	// Permanent cookie (after sign-in): same attribute.
+	sessionCookieSecure = false // le client de test parle en HTTP
+	r := e.client().login("admin", testPassword)
+	expectCode(t, r, http.StatusOK)
+	sc := strings.Join(r.header.Values("Set-Cookie"), "\n")
+	if !strings.Contains(sc, "SameSite=Lax") {
+		t.Fatalf("cookie de session : %s", sc)
 	}
 }
 

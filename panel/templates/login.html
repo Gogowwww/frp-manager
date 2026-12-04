@@ -27,18 +27,36 @@
         <p class="auth-sub" data-i18n="login.subtitle"></p>
       </div>
     </div>
-    <form class="card auth-form" id="login-form" novalidate>
-      <div class="field">
-        <label class="field-label" for="username" data-i18n="login.username"></label>
-        <input class="input" id="username" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required autofocus>
+    <div class="card auth-form">
+      <div class="segmented segmented-wide" id="login-modes" role="radiogroup" data-i18n-aria-label="login.tabsLabel">
+        <button type="button" role="radio" aria-checked="true" data-login-mode="password" data-i18n="login.tabPassword"></button>
+        <button type="button" role="radio" aria-checked="false" data-login-mode="token" data-i18n="login.tabToken"></button>
       </div>
-      <div class="field">
-        <label class="field-label" for="password" data-i18n="login.password"></label>
-        <input class="input" id="password" name="password" type="password" autocomplete="current-password" required>
-      </div>
-      <p class="auth-error" id="login-error" role="alert"></p>
-      <button class="btn btn-primary btn-block" type="submit" id="login-submit" data-i18n="login.submit"></button>
-    </form>
+      <form class="form-stack" id="login-form" novalidate>
+        <div class="field">
+          <label class="field-label" for="username" data-i18n="login.username"></label>
+          <input class="input" id="username" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required autofocus>
+        </div>
+        <div class="field">
+          <label class="field-label" for="password" data-i18n="login.password"></label>
+          <input class="input" id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <p class="auth-error" id="login-error" role="alert"></p>
+        <button class="btn btn-primary btn-block" type="submit" id="login-submit" data-i18n="login.submit"></button>
+      </form>
+      <form class="form-stack" id="token-form" novalidate hidden>
+        <div class="field">
+          <label class="field-label" for="token" data-i18n="login.tokenLabel"></label>
+          <div class="input-affix">
+            <svg class="icon" aria-hidden="true"><use href="#i-key"/></svg>
+            <input class="input" id="token" name="token" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="login.tokenPlaceholder" required>
+          </div>
+        </div>
+        <p class="field-hint" data-i18n="login.tokenHint"></p>
+        <p class="auth-error" id="token-error" role="alert"></p>
+        <button class="btn btn-primary btn-block" type="submit" id="token-submit" data-i18n="login.tokenSubmit"></button>
+      </form>
+    </div>
     <div class="auth-sso">
       <div class="auth-sep" role="presentation"><span data-i18n="login.or"></span></div>
       {% if passkeys %}
@@ -73,6 +91,25 @@
   const form = document.getElementById('login-form');
   const error = document.getElementById('login-error');
   const submit = document.getElementById('login-submit');
+  const tokenForm = document.getElementById('token-form');
+  const tokenInput = document.getElementById('token');
+  const tokenError = document.getElementById('token-error');
+  const tokenSubmit = document.getElementById('token-submit');
+  const modes = [...document.querySelectorAll('[data-login-mode]')];
+  const ssoBlock = document.querySelector('.auth-sso');
+
+  // Deux méthodes dans la même carte : identifiants, ou jeton d'API / lien de
+  // connexion collé. Le jeton n'est envoyé qu'au serveur, jamais conservé.
+  // Two methods in the same card: credentials, or a pasted API token / sign-in
+  // link. The token is only sent to the server, never kept.
+  function setMode(mode) {
+    modes.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.loginMode === mode)));
+    form.hidden = mode !== 'password';
+    tokenForm.hidden = mode !== 'token';
+    if (ssoBlock) ssoBlock.hidden = mode === 'token';
+    (mode === 'token' ? tokenInput : form.username).focus();
+  }
+  modes.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.loginMode)));
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -97,6 +134,30 @@
     }
     submit.removeAttribute('aria-busy');
     submit.disabled = false;
+  });
+
+  tokenForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const token = tokenInput.value.trim();
+    if (!token) { tokenError.textContent = t('login.tokenMissing'); return; }
+    tokenError.textContent = '';
+    tokenSubmit.setAttribute('aria-busy', 'true');
+    tokenSubmit.disabled = true;
+    try {
+      const r = await fetch('/api/login/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken(), 'X-Lang': getLocale() },
+        body: JSON.stringify({ token }),
+      });
+      const d = await r.json();
+      if (d.ok) { location.href = '/'; return; }
+      tokenError.textContent = d.msg || t('login.tokenFailed');
+      tokenInput.select();
+    } catch {
+      tokenError.textContent = t('errors.network');
+    }
+    tokenSubmit.removeAttribute('aria-busy');
+    tokenSubmit.disabled = false;
   });
 
   // ── Passkeys : bouton, et suggestion dans le champ identifiant ─────────────

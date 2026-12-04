@@ -44,6 +44,7 @@ type Ctx struct {
 	sess       *session
 	user       User
 	userLoaded bool
+	apiToken   bool
 	nonce      string
 	body       map[string]any
 	bodyLimit  int64
@@ -287,6 +288,12 @@ var mux = http.NewServeMux()
 // Routes servies tant qu'aucun mot de passe n'existe
 var setupRoutes = map[string]bool{"setup_page": true, "api_setup": true, "versioned_asset": true, "static": true}
 
+// Routes qui ne lisent pas de cookie de session et vérifient elles-mêmes leur
+// preuve (formulaire signé du lien de connexion).
+// Routes that do not read a session cookie and check their own proof (signed
+// sign-in link form).
+var csrfExempt = map[string]bool{"login_link_submit": true}
+
 // route enregistre un gestionnaire : pattern « GET /api/x/{iid} », name pour les
 // contrôles (configuration initiale).
 func route(pattern, name string, h func(*Ctx)) {
@@ -311,7 +318,26 @@ func serve(w http.ResponseWriter, r *http.Request, name string, h func(*Ctx)) {
 		c.Fail(http.StatusRequestEntityTooLarge, c.M("Requête trop volumineuse.", "Request too large."))
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions && !c.csrfValid() {
+	// Jeton d'API : Authorization: Bearer … (tokens.go). Il vaut authentification
+	// et dispense du jeton CSRF : rien ne part d'un cookie, donc rien à protéger
+	// contre une requête venue d'un autre site.
+	// API token: Authorization: Bearer … (tokens.go). It authenticates and does
+	// away with the CSRF token: nothing comes from a cookie, so there is nothing
+	// to protect against a request from another site.
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		if tok, present := bearerToken(r); present {
+			u, id, ok := tokenAccount(apiTokensKind, tok)
+			if !ok {
+				c.W.Header().Set("WWW-Authenticate", "Bearer")
+				c.Fail(http.StatusUnauthorized, c.M("Jeton d'API absent ou invalide.", "Missing or invalid API token."))
+				return
+			}
+			c.user, c.userLoaded, c.apiToken = u, true, true
+			touchToken(apiTokensKind, id)
+		}
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions &&
+		!c.apiToken && !csrfExempt[name] && !c.csrfValid() {
 		c.Fail(http.StatusForbidden, c.M("Jeton CSRF absent ou invalide : rechargez la page.",
 			"Missing or invalid CSRF token: reload the page."))
 		return
@@ -438,7 +464,7 @@ func (s *session) save(c *Ctx) {
 	if len(s.data) == 0 {
 		if s.had && s.modified {
 			http.SetCookie(c.W.ResponseWriter, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
-				HttpOnly: true, Secure: sessionCookieSecure, SameSite: http.SameSiteStrictMode})
+				HttpOnly: true, Secure: sessionCookieSecure, SameSite: http.SameSiteLaxMode})
 		}
 		return
 	}
@@ -448,7 +474,7 @@ func (s *session) save(c *Ctx) {
 	exp := time.Now().Add(sessionLifetime())
 	payload, _ := json.Marshal(map[string]any{"d": s.data, "e": exp.Unix(), "p": s.permanent})
 	ck := &http.Cookie{Name: sessionCookie, Value: signValue("session", payload), Path: "/",
-		HttpOnly: true, Secure: sessionCookieSecure, SameSite: http.SameSiteStrictMode}
+		HttpOnly: true, Secure: sessionCookieSecure, SameSite: http.SameSiteLaxMode}
 	if s.permanent {
 		ck.Expires = exp
 	}
@@ -594,16 +620,18 @@ var (
 	preloadRe   = regexp.MustCompile(`(?s)\{% for m in preload_modules %\}(.*?)\{% endfor %\}`)
 	// {% if x %}…{% endif %} sans imbrication, x parmi ifVars (booléen de vars)
 	ifRe         = regexp.MustCompile(`(?s)\{% if (\w+) %\}(.*?)\{% endif %\}`)
-	ifVars       = map[string]bool{"oidc_enabled": true, "passkeys": true}
+	ifVars       = map[string]bool{"oidc_enabled": true, "passkeys": true, "link_ok": true, "link_error": true}
 	leftoverTmpl = regexp.MustCompile(`\{\{.*?\}\}|\{%.*?%\}`)
+	linkVarRe    = regexp.MustCompile(`^\{\{ link_[a-z_]+ \}\}$`)
 	dynamicTmpl  = map[string]bool{"{{ csrf_token() }}": true, "{{ csp_nonce() }}": true, "{{ boot|tojson }}": true,
 		"{{ panel_version }}": true, "{{ oidc_error }}": true, "{{ oidc_label }}": true,
-		"{% if oidc_enabled %}": true, "{% if passkeys %}": true, "{% endif %}": true}
+		"{% if oidc_enabled %}": true, "{% if passkeys %}": true, "{% if link_ok %}": true,
+		"{% if link_error %}": true, "{% endif %}": true}
 )
 
 func loadPages() {
 	icons, _ := webFS.ReadFile("templates/partials/icons.html")
-	for _, name := range []string{"index.html", "login.html", "setup.html"} {
+	for _, name := range []string{"index.html", "login.html", "setup.html", "loginlink.html"} {
 		raw, err := webFS.ReadFile("templates/" + name)
 		if err != nil {
 			panic(err)
@@ -621,7 +649,7 @@ func loadPages() {
 			return assetURL(assetCallRe.FindStringSubmatch(s)[1])
 		})
 		for _, left := range leftoverTmpl.FindAllString(t, -1) {
-			if !dynamicTmpl[left] {
+			if !dynamicTmpl[left] && !linkVarRe.MatchString(left) {
 				panic(fmt.Sprintf("gabarit %s : forme non prise en charge %s", name, left))
 			}
 		}
@@ -631,6 +659,12 @@ func loadPages() {
 
 // render : page HTML ; vars donne panel_version, boot, oidc_*, passkeys au besoin.
 func (c *Ctx) render(name string, vars map[string]any) {
+	c.renderPage(name, vars, http.StatusOK)
+}
+
+// renderPage : render avec un code HTTP choisi (lien de connexion invalide).
+// renderPage: render with a chosen HTTP status (invalid sign-in link).
+func (c *Ctx) renderPage(name string, vars map[string]any, status int) {
 	t := pages[name]
 	if strings.Contains(t, "{% if ") {
 		t = ifRe.ReplaceAllStringFunc(t, func(s string) string {
@@ -656,5 +690,12 @@ func (c *Ctx) render(name string, vars map[string]any) {
 			repl = append(repl, "{{ "+k+" }}", html.EscapeString(v))
 		}
 	}
-	c.HTML(http.StatusOK, strings.NewReplacer(repl...).Replace(t))
+	// Page de lien de connexion : textes traduits passés par la route.
+	// Sign-in link page: translated texts passed by the route.
+	for k, v := range vars {
+		if strings.HasPrefix(k, "link_") {
+			repl = append(repl, "{{ "+k+" }}", html.EscapeString(pyStr(v)))
+		}
+	}
+	c.HTML(status, strings.NewReplacer(repl...).Replace(t))
 }

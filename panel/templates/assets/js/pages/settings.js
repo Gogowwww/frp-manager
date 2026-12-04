@@ -12,7 +12,7 @@ import { store, can } from '../store.js';
 import { hrefFor, navigate, replaceParams } from '../router.js';
 import {
   h, icon, button, busy, toast, toastResult, toastError, field, setFieldError, input, select, secretInput,
-  segmented, callout, pageHeader, card, switchRow, badge, openDialog, confirmDialog, promptDialog,
+  segmented, callout, pageHeader, card, switchRow, badge, openDialog, confirmDialog, promptDialog, copyButton,
 } from '../ui.js';
 import { passkeysUnavailable, createPasskey } from '../passkey.js';
 import { getThemePref, setThemePref } from '../theme.js';
@@ -33,7 +33,7 @@ const account = {
   mount(host) {
     host.append(profileCard(), store.me?.owner ? ownerCard() : passwordCard());
     if (store.me?.source !== 'oidc') host.append(passkeysCard());
-    host.append(sessionsCard());
+    host.append(loginLinksCard(), apiTokensCard(), sessionsCard());
   },
 };
 
@@ -353,6 +353,222 @@ function sessionsCard() {
   return card({
     title: t('settings.account.sessions'), description: t('settings.account.sessionsDesc'), cls: 'settings-wide',
     body: list, foot: [closeBtn],
+  });
+}
+
+/** Dialogue d'un secret affiché une seule fois (lien ou jeton), avec copie. */
+function showSecret(title, description, value, hint) {
+  openDialog({
+    title, description, size: 'sm',
+    build: ({ close }) => {
+      const secret = input({ value, readonly: true, mono: true });
+      secret.addEventListener('focus', () => secret.select());
+      return {
+        body: [field({ label: title, control: secret }), hint && h('p', { class: 'field-hint mono' }, hint)],
+        foot: [copyButton(value), button(t('common.close'), { variant: 'primary', onClick: () => close() })],
+      };
+    },
+  });
+}
+
+/** Liens de connexion : une adresse qui ouvre ce compte après confirmation,
+ * à révoquer dès qu'elle ne sert plus. */
+function loginLinksCard() {
+  const local = store.me?.source !== 'oidc';
+  const list = h('div', null, h('p', { class: 'muted' }, t('common.loading')));
+  const addBtn = button(t('settings.account.loginLinksAdd'), { variant: 'primary', iconName: 'plus', onClick: add });
+  addBtn.disabled = true;
+  let items = [];
+  let max = 20;
+  const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString(getLocale()) : t('users.never'));
+
+  async function load() {
+    try {
+      const d = await apiOk('/api/me/login-links');
+      items = d.links || [];
+      max = d.max || max;
+      render();
+    } catch (e) {
+      list.replaceChildren(callout({ type: 'danger', title: t('settings.loadError'), text: e.message }));
+    }
+  }
+
+  function render() {
+    addBtn.disabled = !local || items.length >= max;
+    if (!items.length) {
+      list.replaceChildren(h('p', { class: 'muted' }, t('settings.account.loginLinksEmpty')));
+      return;
+    }
+    list.replaceChildren(h('ul', { class: 'rows' }, items.map((l) => h('li', { class: 'row us-row' },
+      h('div', { class: 'row-name' }, h('span', { class: 'mono', title: l.prefix }, l.name || l.prefix)),
+      h('div', { class: 'fw-detail' },
+        h('span', null, h('small', null, t('settings.account.loginLinksExpires')), h('span', null, when(l.expires))),
+        h('span', null, h('small', null, t('settings.account.lastSeen')), h('span', null, when(l.last_used)))),
+      h('div', { class: 'row-actions' },
+        button('', { variant: 'ghost-danger', size: 'sm', iconName: 'trash', title: t('settings.account.revoke'),
+          onClick: () => revoke(l) }))))));
+  }
+
+  async function add() {
+    const created = await openDialog({
+      title: t('settings.account.loginLinksCreateTitle'),
+      description: t('settings.account.loginLinksCreateDesc'),
+      size: 'sm',
+      build: ({ close }) => {
+        const name = input({ maxLength: 64, placeholder: t('settings.account.loginLinksNamePlaceholder') });
+        const days = input({ value: 30, inputmode: 'numeric', mono: true });
+        const pw = secretInput({ autocomplete: 'current-password' });
+        const go = button(t('settings.account.loginLinksAdd'), { variant: 'primary', type: 'submit', form: 'login-link-form' });
+        async function submit(e) {
+          e.preventDefault();
+          const d = Number(days.value);
+          const daysOk = Number.isInteger(d) && d >= 1 && d <= 365;
+          setFieldError(days, daysOk ? '' : t('settings.account.loginLinksDaysMin'));
+          setFieldError(pw.input, local && !pw.input.value ? t('validation.required') : '');
+          if (!daysOk || (local && !pw.input.value)) return;
+          await busy(go, async () => {
+            try {
+              const r = await api('/api/me/login-links', {
+                method: 'POST',
+                body: { name: name.value.trim(), days: d, current_password: pw.input.value || undefined },
+              });
+              if (!r.ok) { toastResult(r); return; }
+              close(r);
+            } catch (err) { toastError(err); }
+          });
+        }
+        return {
+          body: [h('form', { id: 'login-link-form', class: 'form-stack', onSubmit: submit, novalidate: true },
+            field({ label: t('settings.account.loginLinksName'), hint: t('settings.account.loginLinksNameHint'), optional: true, control: name }),
+            field({ label: t('settings.account.loginLinksDays'), hint: t('settings.account.loginLinksDaysHint'), control: days }),
+            field({ label: t('settings.account.current'), control: pw }))],
+          foot: [button(t('common.cancel'), { onClick: () => close(undefined) }), go],
+        };
+      },
+    }).result;
+    if (created?.ok) {
+      showSecret(t('settings.account.loginLinksCreated'), t('settings.account.loginLinksCreatedDesc'), created.url);
+      load();
+    }
+  }
+
+  async function revoke(l) {
+    const ok = await confirmDialog({
+      title: t('settings.account.loginLinksRevokeTitle'),
+      message: t('settings.account.loginLinksRevokeText', { name: l.name || l.prefix }),
+      confirmLabel: t('settings.account.revoke'), danger: true,
+    });
+    if (!ok) return;
+    try {
+      const d = await api(`/api/me/login-links/${encodeURIComponent(l.id)}`, { method: 'DELETE' });
+      toastResult(d);
+      if (d.ok) load();
+    } catch (err) { toastError(err); }
+  }
+
+  load();
+  return card({
+    title: t('settings.account.loginLinks'), description: t('settings.account.loginLinksDesc'), cls: 'settings-wide',
+    body: [local ? null : callout({ type: 'neutral', compact: true, iconName: 'info', text: t('settings.account.loginLinksOidc') }), list],
+    foot: local ? [addBtn] : null,
+  });
+}
+
+/** Jetons d'API : en-tête Authorization: Bearer, pour les scripts et les
+ * intégrations ; jamais de cookie ni de page de connexion. */
+function apiTokensCard() {
+  const local = store.me?.source !== 'oidc';
+  const list = h('div', null, h('p', { class: 'muted' }, t('common.loading')));
+  const addBtn = button(t('settings.account.apiTokensAdd'), { variant: 'primary', iconName: 'plus', onClick: add });
+  addBtn.disabled = true;
+  let items = [];
+  let max = 20;
+  const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString(getLocale()) : t('users.never'));
+
+  async function load() {
+    try {
+      const d = await apiOk('/api/me/api-tokens');
+      items = d.tokens || [];
+      max = d.max || max;
+      render();
+    } catch (e) {
+      list.replaceChildren(callout({ type: 'danger', title: t('settings.loadError'), text: e.message }));
+    }
+  }
+
+  function render() {
+    addBtn.disabled = items.length >= max;
+    if (!items.length) {
+      list.replaceChildren(h('p', { class: 'muted' }, t('settings.account.apiTokensEmpty')));
+      return;
+    }
+    list.replaceChildren(h('ul', { class: 'rows' }, items.map((tk) => h('li', { class: 'row us-row' },
+      h('div', { class: 'row-name' }, h('span', { class: 'mono', title: tk.prefix }, tk.name || tk.prefix)),
+      h('div', { class: 'fw-detail' },
+        h('span', null, h('small', null, t('settings.account.apiTokensName')), h('span', { class: 'mono' }, tk.prefix)),
+        h('span', null, h('small', null, t('settings.account.lastSeen')), h('span', null, when(tk.last_used)))),
+      h('div', { class: 'row-actions' },
+        button('', { variant: 'ghost-danger', size: 'sm', iconName: 'trash', title: t('settings.account.revoke'),
+          onClick: () => revoke(tk) }))))));
+  }
+
+  async function add() {
+    const created = await openDialog({
+      title: t('settings.account.apiTokensCreateTitle'),
+      description: t('settings.account.apiTokensCreateDesc'),
+      size: 'sm',
+      build: ({ close }) => {
+        const name = input({ maxLength: 64, placeholder: t('settings.account.apiTokensNamePlaceholder') });
+        const pw = secretInput({ autocomplete: 'current-password' });
+        const go = button(t('settings.account.apiTokensAdd'), { variant: 'primary', type: 'submit', form: 'api-token-form' });
+        async function submit(e) {
+          e.preventDefault();
+          setFieldError(pw.input, local && !pw.input.value ? t('validation.required') : '');
+          if (local && !pw.input.value) return;
+          await busy(go, async () => {
+            try {
+              const r = await api('/api/me/api-tokens', {
+                method: 'POST',
+                body: { name: name.value.trim(), current_password: pw.input.value || undefined },
+              });
+              if (!r.ok) { toastResult(r); return; }
+              close(r);
+            } catch (err) { toastError(err); }
+          });
+        }
+        return {
+          body: [h('form', { id: 'api-token-form', class: 'form-stack', onSubmit: submit, novalidate: true },
+            field({ label: t('settings.account.apiTokensName'), hint: t('settings.account.apiTokensNameHint'), optional: true, control: name }),
+            local ? field({ label: t('settings.account.current'), control: pw }) : null)],
+          foot: [button(t('common.cancel'), { onClick: () => close(undefined) }), go],
+        };
+      },
+    }).result;
+    if (created?.ok) {
+      showSecret(t('settings.account.apiTokensCreated'), t('settings.account.apiTokensCreatedDesc'), created.token,
+        t('settings.account.apiTokensUsage'));
+      load();
+    }
+  }
+
+  async function revoke(tk) {
+    const ok = await confirmDialog({
+      title: t('settings.account.apiTokensRevokeTitle'),
+      message: t('settings.account.apiTokensRevokeText', { name: tk.name || tk.prefix }),
+      confirmLabel: t('settings.account.revoke'), danger: true,
+    });
+    if (!ok) return;
+    try {
+      const d = await api(`/api/me/api-tokens/${encodeURIComponent(tk.id)}`, { method: 'DELETE' });
+      toastResult(d);
+      if (d.ok) load();
+    } catch (err) { toastError(err); }
+  }
+
+  load();
+  return card({
+    title: t('settings.account.apiTokens'), description: t('settings.account.apiTokensDesc'), cls: 'settings-wide',
+    body: list, foot: [addBtn],
   });
 }
 
