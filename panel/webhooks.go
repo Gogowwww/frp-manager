@@ -253,10 +253,126 @@ func webhookRequest(hook map[string]any, item webhookItem) (string, []byte, map[
 	return target, raw, headers
 }
 
+// errWebhookPrivate : adresse réservée (loopback, lien-local, privée).
+var errWebhookPrivate = errors.New("private address refused")
+
+// webhooksAllowPrivate : les webhooks peuvent viser le réseau local.
+func webhooksAllowPrivate() bool { return boolv(cfg(), "webhooks_allow_private", false) }
+
+// webhookHostAllowed : nom d'hôte acceptable sans résolution DNS. Les noms
+// résolus vers une adresse privée sont refusés au moment de l'envoi.
+func webhookHostAllowed(host string) bool {
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") || h == "localhost.localdomain" {
+		return false
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return webhookPublicIP(ip)
+	}
+	return true
+}
+
+// webhookPublicIP : adresse joignable depuis Internet, jamais une cible SSRF.
+func webhookPublicIP(ip net.IP) bool {
+	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		switch {
+		case v4[0] == 0: // 0.0.0.0/8
+			return false
+		case v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127: // 100.64.0.0/10
+			return false
+		case v4[0] == 192 && v4[1] == 0 && v4[2] == 0: // 192.0.0.0/24
+			return false
+		case v4[0] == 198 && (v4[1] == 18 || v4[1] == 19): // 198.18.0.0/15
+			return false
+		case v4[0] >= 240: // 240.0.0.0/4
+			return false
+		}
+	}
+	return true
+}
+
+// webhookCheckTarget : résout l'hôte avant l'envoi et refuse toute adresse
+// réservée ; une erreur DNS est laissée au dialogue, qui la rapportera.
+func webhookCheckTarget(target string) error {
+	u, err := url.Parse(target)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, u.Hostname())
+	if err != nil {
+		return nil
+	}
+	for _, a := range ips {
+		if !webhookPublicIP(a.IP) {
+			return errWebhookPrivate
+		}
+	}
+	return nil
+}
+
+// webhookDialContext : dernière barrière, y compris si un nom résout vers le
+// réseau local après l'enregistrement (DNS rebinding).
+func webhookDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: webhookTimeout}
+	if webhooksAllowPrivate() {
+		return dialer.DialContext(ctx, network, addr)
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, errors.New("no address")
+	}
+	for _, a := range ips {
+		if !webhookPublicIP(a.IP) {
+			return nil, errWebhookPrivate
+		}
+	}
+	var last error
+	for _, a := range ips {
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(a.IP.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		last = err
+	}
+	return nil, last
+}
+
+// webhookHTTPClient : pas de proxy (il résoudrait la cible à notre place) et
+// pas de redirection (une redirection contournerait le contrôle d'adresse).
+var webhookHTTPClient = &http.Client{
+	Timeout: webhookTimeout,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+	Transport: &http.Transport{
+		Proxy:                 nil,
+		DialContext:           webhookDialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: webhookTimeout,
+	},
+}
+
 // webhookSend : un envoi avec ses nouveaux essais → (ok, HTTP ou 0, message court).
 func webhookSend(hook map[string]any, item webhookItem) (bool, int, string) {
 	target, raw, headers := webhookRequest(hook, item)
-	client := &http.Client{Timeout: webhookTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if !webhooksAllowPrivate() {
+		if err := webhookCheckTarget(target); err != nil {
+			return false, 0, "PrivateAddress"
+		}
+	}
 	status, msg := 0, ""
 	for _, delay := range webhookRetryDelays {
 		time.Sleep(delay)
@@ -267,8 +383,11 @@ func webhookSend(hook map[string]any, item webhookItem) (bool, int, string) {
 		for k, v := range headers {
 			req.Header.Set(k, v)
 		}
-		resp, err := client.Do(req)
+		resp, err := webhookHTTPClient.Do(req)
 		if err != nil {
+			if errors.Is(err, errWebhookPrivate) {
+				return false, 0, "PrivateAddress"
+			}
 			status, msg = 0, requestErrorName(err)
 			continue
 		}
@@ -572,6 +691,10 @@ func (l Lang) webhookNormalize(raw any, old map[string]any) (map[string]any, err
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || len(target) > 2048 || strings.ContainsAny(target, " \r\n\x00") {
 		return nil, errors.New(l.M("« "+name+" » : adresse invalide (http:// ou https:// attendu).", "“"+name+"”: invalid address (http:// or https:// expected)."))
 	}
+	if !webhooksAllowPrivate() && !webhookHostAllowed(u.Hostname()) {
+		return nil, errors.New(l.M("« "+name+" » : adresse privée refusée. Autorisez les adresses privées dans les réglages si ce webhook est un service interne (ntfy).",
+			"“"+name+"”: private address refused. Allow private addresses in the settings if this webhook is an internal service (ntfy)."))
+	}
 	if format == "ntfy" && strings.Trim(u.Path, "/") == "" {
 		return nil, errors.New(l.M("« "+name+" » : ajoutez le sujet ntfy à l'adresse (https://ntfy.sh/mon-sujet).",
 			"“"+name+"”: add the ntfy topic to the address (https://ntfy.sh/my-topic)."))
@@ -679,7 +802,8 @@ func init() {
 		for i, id := range webhookEventOrder {
 			events[i] = J{"id": id, "level": webhookEvents[id].level}
 		}
-		c.JSON(J{"ok": true, "webhooks": hooks, "history": history, "events": events, "formats": webhookFormats})
+		c.JSON(J{"ok": true, "webhooks": hooks, "history": history, "events": events, "formats": webhookFormats,
+			"allow_private": webhooksAllowPrivate()})
 	}))
 
 	route("POST /api/webhooks", "api_webhooks_save", perm(P("webhooks.manage"), func(c *Ctx) {
@@ -712,6 +836,18 @@ func init() {
 			return
 		}
 		c.JSON(J{"ok": true, "webhooks": views, "msg": c.M("Webhooks enregistrés", "Webhooks saved")})
+	}))
+
+	// Adresses privées : option explicite pour un ntfy interne, refusée par défaut.
+	// Private addresses: explicit option for an internal ntfy, off by default.
+	route("POST /api/webhooks/allow-private", "api_webhooks_allow_private", perm(P("webhooks.manage"), func(c *Ctx) {
+		allow := truthy(c.Body()["allow"])
+		if _, err := cfgUpdate(Cfg{"webhooks_allow_private": allow}); err != nil {
+			c.Fail(http.StatusInternalServerError, err.Error())
+			return
+		}
+		c.JSON(J{"ok": true, "allow_private": allow,
+			"msg": c.M("Réglage des webhooks enregistré", "Webhook setting saved")})
 	}))
 
 	// Notification d'essai au webhook décrit (enregistré ou en cours de saisie).

@@ -7,6 +7,20 @@ import (
 	"testing"
 )
 
+func TestSameOriginIgnoresForwardedHost(t *testing.T) {
+	c := &Ctx{R: httptest.NewRequest("GET", "/api/ws", nil)}
+	c.R.Host = "panel.example:8765"
+	c.R.Header.Set("Origin", "http://panel.example:8765")
+	if !c.sameOrigin() {
+		t.Fatal("même origine refusée")
+	}
+	c.R.Header.Set("Origin", "http://evil.example")
+	c.R.Header.Set("X-Forwarded-Host", "evil.example")
+	if c.sameOrigin() {
+		t.Fatal("X-Forwarded-Host accepté comme origine")
+	}
+}
+
 func TestBodyLimit(t *testing.T) {
 	// Une requête ordinaire garde la petite limite, l'envoi d'archive la grande.
 	// An ordinary request keeps the small limit, the archive upload the large one.

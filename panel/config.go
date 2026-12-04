@@ -93,6 +93,12 @@ func defaultManagerConfig() Cfg {
 		"network_alert_gb": float64(0),
 		"nicknames":        Cfg{},
 		"webhooks":         []any{},
+		// Webhooks vers un service interne (ntfy sur le réseau local) : refusé
+		// par défaut, sinon le panel peut sonder loopback, lien-local et privé.
+		// Webhooks to an internal service (ntfy on the local network): refused
+		// by default, otherwise the panel can probe loopback, link-local and
+		// private addresses.
+		"webhooks_allow_private": false,
 		// Comptes supplémentaires (le propriétaire reste username/password_hash)
 		// et connexion unique OpenID Connect
 		"users": Cfg{},

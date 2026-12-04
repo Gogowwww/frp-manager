@@ -149,6 +149,13 @@ Type=simple
 Environment=GODEBUG=multipathtcp=0
 Restart=on-failure
 RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+# Configs frp, réglages, journaux, état et binaires frp restent inscriptibles.
+# frp configs, settings, logs, state and frp binaries stay writable.
+ReadWritePaths=-/etc/frp -/etc/frp-manager -/var/log/frp -/var/lib/frp-manager -/etc/systemd/system -/usr/local/bin -${INSTALL_DIR}
 WorkingDirectory=${INSTALL_DIR}
 ExecStart=${INSTALL_DIR}/frp-manager
 StandardOutput=journal

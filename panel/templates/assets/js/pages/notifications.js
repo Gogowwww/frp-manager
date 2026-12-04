@@ -38,7 +38,7 @@ const PRESETS = [
   { id: 'all', events: ['*'], cooldown: 0 },
 ];
 
-const S = { hooks: [], events: [], history: [], els: {} };
+const S = { hooks: [], events: [], history: [], allowPrivate: false, els: {} };
 
 export default {
   id: 'notifications',
@@ -74,6 +74,7 @@ function apply(d) {
   if (d.webhooks) S.hooks = d.webhooks;
   if (d.events) S.events = d.events;
   if (d.history) S.history = d.history;
+  if (typeof d.allow_private === 'boolean') S.allowPrivate = d.allow_private;
   render();
 }
 
@@ -98,13 +99,35 @@ async function persist(hooks, okMessage) {
 function render() {
   const host = S.els.listBody;
   if (!host) return;
+  // Adresses privées : option réservée aux gestionnaires de webhooks.
+  // Private addresses: option restricted to webhook managers.
+  let allowRow = null;
+  if (can('webhooks.manage')) {
+    const allowBox = h('input', { type: 'checkbox', checked: S.allowPrivate });
+    allowBox.addEventListener('change', async () => {
+      const on = allowBox.checked;
+      try {
+        const d = await api('/api/webhooks/allow-private', { method: 'POST', body: { allow: on } });
+        if (!d.ok) { toastResult(d); allowBox.checked = !on; return; }
+        S.allowPrivate = on;
+        toast(t('notifications.private.saved'), 'success');
+      } catch (err) {
+        allowBox.checked = !on;
+        toastError(err);
+      }
+    });
+    allowRow = h('div', { class: 'fw-pad nt-allow-private' },
+      h('label', { class: 'nt-check' }, allowBox, h('span', null, t('notifications.private.label'))),
+      h('p', { class: 'field-hint' }, t('notifications.private.hint')));
+  }
+  const content = allowRow ? [allowRow] : [];
   if (!S.hooks.length) {
-    host.replaceChildren(emptyState({
+    content.push(emptyState({
       iconName: 'bell', title: t('notifications.emptyTitle'), text: t('notifications.emptyText'),
       actions: can('webhooks.manage') ? [button(t('notifications.add'), { variant: 'primary', iconName: 'plus', onClick: () => edit(null) })] : [],
     }));
   } else {
-    host.replaceChildren(h('ul', { class: 'rows' }, S.hooks.map((hook) => {
+    content.push(h('ul', { class: 'rows' }, S.hooks.map((hook) => {
       const sw = switchControl({
         checked: hook.enabled, label: t('notifications.enabled'),
         onChange: async (on) => {
@@ -136,6 +159,7 @@ function render() {
         manage && button('', { variant: 'ghost-danger', size: 'sm', iconName: 'trash', title: t('common.delete'), onClick: (e) => { e.stopPropagation(); remove(hook); } })));
     })));
   }
+  host.replaceChildren(...content);
   renderHistory();
 }
 

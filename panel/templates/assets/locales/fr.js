@@ -1026,6 +1026,11 @@ export default {
   notifications: {
     title: 'Notifications',
     description: 'Recevez une alerte sur Discord, Slack, Telegram, ntfy, Gotify ou votre propre service quand une instance tombe, qu’une adresse est verrouillée ou qu’une mise à jour sort.',
+    private: {
+      label: 'Autoriser les adresses privées',
+      hint: 'Pour un ntfy ou un service interne uniquement : sinon le panel refuse loopback, lien-local et adresses privées (SSRF).',
+      saved: 'Réglage enregistré',
+    },
     listTitle: 'Webhooks',
     listDesc: 'Destinations et événements envoyés par le panel.',
     add: 'Ajouter un webhook',

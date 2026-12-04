@@ -1022,6 +1022,11 @@ export default {
   notifications: {
     title: '通知',
     description: '当实例停止、地址被锁定或有新版本发布时，在 Discord、Slack、Telegram、ntfy、Gotify 或你自己的服务上接收提醒。',
+    private: {
+      label: '允许私有地址',
+      hint: '仅用于内部 ntfy 或服务：否则面板会拒绝回环、链路本地和私有地址（SSRF）。',
+      saved: '设置已保存',
+    },
     listTitle: 'Webhooks',
     listDesc: '面板发送的目标和事件。',
     add: '添加 Webhook',

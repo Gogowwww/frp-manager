@@ -7,6 +7,15 @@ Type=simple
 Environment=GODEBUG=multipathtcp=0
 Restart=on-failure
 RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+# Le panel écrit les configs frp, ses propres réglages, les journaux, son état
+# et les binaires frp (mise à jour) : ces chemins restent inscriptibles.
+# The panel writes frp configs, its own settings, logs, state and frp binaries
+# (update): these paths stay writable.
+ReadWritePaths=-/etc/frp -/etc/frp-manager -/var/log/frp -/var/lib/frp-manager -/etc/systemd/system -/usr/bin -/usr/local/bin -/data
 ExecStart=/usr/bin/frp-manager
 StandardOutput=journal
 StandardError=journal

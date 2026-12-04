@@ -172,6 +172,19 @@ func TestInstanceScope(t *testing.T) {
 	expectCode(t, alice.post("/api/nickname/frpc", J{"nickname": "x"}), 200)
 }
 
+func TestCertInventoryNeedsFullAdmin(t *testing.T) {
+	e := setup(t)
+	e.fakeInstances()
+	o := e.owner()
+	createUser(o, J{"role": "custom", "permissions": []any{"config.read"}, "instances": []any{"frpc"}})
+	alice := e.loginAs("alice", otherPassword)
+	r := alice.get("/api/manager/certs")
+	if r.code != 403 {
+		t.Fatalf("inventaire des certificats ouvert à un compte limité : %d %s", r.code, r.text())
+	}
+	expectCode(t, o.get("/api/manager/certs"), 200)
+}
+
 // ── Effet immédiat des modifications ────────────────────────────────────────
 
 func TestDisableLogsOutAtOnce(t *testing.T) {

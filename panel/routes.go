@@ -1884,7 +1884,11 @@ func (c *Ctx) sameOrigin() bool {
 		origin = origin[i+3:]
 	}
 	netloc := strings.TrimRight(origin, "/")
-	return netloc == c.R.Host || (netloc != "" && netloc == c.R.Header.Get("X-Forwarded-Host"))
+	// Seul Host compte : X-Forwarded-Host vient du client, qui peut le poser
+	// librement et faire accepter une origine étrangère.
+	// Only Host counts: X-Forwarded-Host comes from the client, who can set it
+	// freely and get a foreign origin accepted.
+	return netloc == c.R.Host
 }
 
 // wsAccept ouvre la connexion puis vérifie le compte → (connexion, fonction qui

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -39,6 +40,15 @@ type sentRequest struct {
 
 // receiver : destination factice qui répond status et note chaque envoi.
 func receiver(t *testing.T, status int) (*httptest.Server, *[]sentRequest, *sync.Mutex) {
+	// Les serveurs de test écoutent sur 127.0.0.1 : autoriser les adresses
+	// privées le temps du test (le défaut reste le refus).
+	// Test servers listen on 127.0.0.1: allow private addresses for the test
+	// (the default remains refusal).
+	oldAllow := cfg()["webhooks_allow_private"]
+	if _, err := cfgUpdate(Cfg{"webhooks_allow_private": true}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cfgUpdate(Cfg{"webhooks_allow_private": oldAllow}) })
 	var mu sync.Mutex
 	var got []sentRequest
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -124,6 +134,7 @@ func TestInvalidWebhookRefused(t *testing.T) {
 	c := e.owner()
 	for _, patch := range []J{
 		{"name": ""}, {"url": "ftp://x/y"}, {"url": "https://"}, {"url": "https://a b"}, {"format": "sms"},
+		{"url": "http://127.0.0.1/hook"}, {"url": "http://192.168.1.2/hook"}, {"url": "http://[::1]/hook"},
 		{"events": []any{}}, {"events": []any{"nimporte.quoi"}}, {"cooldown": -1}, {"cooldown": "abc"},
 		{"headers": "pas-un-en-tete"}, {"format": "telegram"}, {"format": "ntfy", "url": "https://ntfy.sh/"},
 		{"format": "generic", "template": `{"a": `}, {"format": "generic", "template": "pas du json"},
@@ -144,6 +155,60 @@ func TestWebhooksRequireLogin(t *testing.T) {
 	c := e.client()
 	expectCode(t, c.get("/api/webhooks"), 401)
 	expectCode(t, c.post("/api/webhooks/test", J{"webhook": testHook}), 401)
+}
+
+func TestWebhookPrivateAddresses(t *testing.T) {
+	e := setup(t)
+	c := e.owner()
+	for _, u := range []string{
+		"http://127.0.0.1:8080/hook",
+		"http://10.1.2.3/hook",
+		"http://172.16.0.1/hook",
+		"http://192.168.1.10/hook",
+		"http://169.254.169.254/latest/meta-data",
+		"http://[::1]:8080/hook",
+		"http://localhost:8080/hook",
+	} {
+		if r := c.post("/api/webhooks", J{"webhooks": []any{hookWith(J{"url": u})}}); r.code != 400 {
+			t.Errorf("%s accepté (%d)", u, r.code)
+		}
+	}
+	// L'option explicite autorise un service interne.
+	expectCode(t, c.post("/api/webhooks/allow-private", J{"allow": true}), 200)
+	if r := c.post("/api/webhooks", J{"webhooks": []any{hookWith(J{"url": "http://127.0.0.1:8080/hook"})}}); r.code != 200 {
+		t.Fatalf("adresse interne refusée avec l'option : %d %s", r.code, r.text())
+	}
+	if !boolv(e.savedConfig(), "webhooks_allow_private", false) || c.get("/api/webhooks").json()["allow_private"] != true {
+		t.Fatal("réglage non enregistré")
+	}
+	for _, ip := range []string{"127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "::1", "fe80::1", "fc00::1", "0.0.0.0", "100.64.0.1", "198.18.0.1"} {
+		if webhookPublicIP(net.ParseIP(ip)) {
+			t.Errorf("%s acceptée", ip)
+		}
+	}
+	for _, ip := range []string{"1.1.1.1", "2606:4700:4700::1111"} {
+		if !webhookPublicIP(net.ParseIP(ip)) {
+			t.Errorf("%s refusée", ip)
+		}
+	}
+}
+
+func TestWebhookSendRefusesPrivateTarget(t *testing.T) {
+	setup(t)
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(204)
+	}))
+	defer srv.Close()
+	// Normaliser avec l'option, puis la retirer : un webhook interne déjà
+	// enregistré ne doit plus être joignable sans l'option.
+	cfgUpdate(Cfg{"webhooks_allow_private": true})
+	hook := mustNormalize(t, hookWith(J{"url": srv.URL + "/x"}))
+	cfgUpdate(Cfg{"webhooks_allow_private": false})
+	if ok, status, msg := webhookSend(hook, testItem("instance.down", nil)); ok || status != 0 || msg != "PrivateAddress" || hits != 0 {
+		t.Fatalf("%v %d %s (%d requête(s))", ok, status, msg, hits)
+	}
 }
 
 func TestGenericPayloadAndSignature(t *testing.T) {

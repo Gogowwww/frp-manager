@@ -41,6 +41,13 @@ var (
 
 func init() {
 	route("GET /api/manager/certs", "api_manager_certs_get", perm(P("config.read"), func(c *Ctx) {
+		// Inventaire global : un compte limité à une instance ne doit pas le lire.
+		// Global inventory: an account restricted to one instance must not read it.
+		if !isFullAdmin(c.currentUser()) {
+			c.forbidden(c.M("Inventaire des certificats réservé à l'administrateur complet.",
+				"Certificate inventory restricted to a full administrator."))
+			return
+		}
 		acme := acmeCfg()
 		c.JSON(J{
 			"ok":    true,
