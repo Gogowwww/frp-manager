@@ -4,7 +4,7 @@
 # extraient frp-manager/bin/frp-manager-linux-<arch> et install.sh ; un app.py
 # optionnel fait passer les panels Python ≤ 0.0.57 au programme Go.
 #
-#   sh packaging/build-transition-zip.sh <assets-dir> <output-dir>
+#   bash packaging/build-transition-zip.sh <assets-dir> <output-dir>
 #
 # L'archive n'est pas signée ici : le workflow transition-zip.yml le fait avec
 # UPDATE_SIGNING_KEY, puis l'ajoute à la release.
@@ -14,7 +14,7 @@
 # frp-manager/bin/frp-manager-linux-<arch> and install.sh; an optional app.py
 # moves Python panels ≤ 0.0.57 to the Go program.
 #
-#   sh packaging/build-transition-zip.sh <assets-dir> <output-dir>
+#   bash packaging/build-transition-zip.sh <assets-dir> <output-dir>
 #
 # The archive is not signed here: transition-zip.yml signs it with
 # UPDATE_SIGNING_KEY, then uploads it to the release.

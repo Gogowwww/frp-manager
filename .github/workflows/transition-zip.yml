@@ -116,7 +116,7 @@ jobs:
           python3 -m py_compile transition-assets/app.py
 
       - name: Construire l'archive de transition
-        run: sh packaging/build-transition-zip.sh transition-assets dist/transition
+        run: bash packaging/build-transition-zip.sh transition-assets dist/transition
 
       - name: Signer l'archive
         env:
