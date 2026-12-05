@@ -36,7 +36,7 @@ secrets*
 /dist/
 /ci/
 
-# ── Python (passerelle packaging/python-bridge) ──────────────────────────────
+# ── Python (outils locaux) ───────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
 

@@ -16,12 +16,12 @@
 # so that it rebuilds /demo/pre/. promote.yml then makes it final as is,
 # without rebuilding.
 #
-# Fichiers joints : frp-manager.zip, sa somme frp-manager.zip.sha256, sa
-# signature Ed25519 frp-manager.zip.sig (vérifiée par la mise à jour du panel),
-# et les .deb.
-# Attached files: frp-manager.zip, its sum frp-manager.zip.sha256, its Ed25519
-# signature frp-manager.zip.sig (checked by the panel update), and the .deb
-# files.
+# Fichiers joints : les binaires frp-manager-linux-{amd64,arm64,armv7},
+# SHA256SUMS et sa signature Ed25519 SHA256SUMS.sig (vérifiés par la mise à jour
+# du panel), install.sh et les .deb.
+# Attached files: the frp-manager-linux-{amd64,arm64,armv7} binaries, SHA256SUMS
+# and its Ed25519 signature SHA256SUMS.sig (checked by the panel update),
+# install.sh and the .deb files.
 #
 # Prérequis : secrets APT_GPG_KEY, CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID,
 # UPDATE_SIGNING_KEY (clé privée Ed25519 PEM) et SITE_TOKEN ; le package ghcr.io
@@ -138,34 +138,27 @@ jobs:
             --output type=local,dest=dist/bin .
           ls -l dist/bin
 
-      - name: Archive frp-manager.zip et paquets .deb
+      - name: Binaires, sommes et paquets .deb
         run: |
           set -eu
-          mkdir -p dist/frp-manager/bin
-          cp dist/bin/frp-manager-linux-* dist/frp-manager/bin/
-          chmod 755 dist/frp-manager/bin/*
-          # Ni captures du README (1 Mo) ni versions françaises : la mise à jour
-          # n'utilise que le binaire, la documentation est sur le site. Le
-          # CHANGELOG anglais va à la racine de l'archive, comme avant.
-          # No README screenshots (1 MB) and no French versions: the update only
-          # uses the binary, the documentation is on the website. The English
-          # CHANGELOG goes to the archive root, as before.
-          cp panel/install.sh site-private/website/content/docs/CHANGELOG.md README.md LICENSE docker-compose.yml dist/frp-manager/
-          # Passage d'un panel Python (≤ 0.0.57) au programme Go : sa mise à jour
-          # copie app.py puis relance le service, qui installe alors ce programme
-          sed "s/__VERSION__/$VERSION/" packaging/python-bridge/app.py > dist/frp-manager/app.py
-          grep -q "VERSION = \"$VERSION\"" dist/frp-manager/app.py
-          (cd dist && zip -qr frp-manager.zip frp-manager && sha256sum frp-manager.zip > frp-manager.zip.sha256)
+          mkdir -p dist/release
+          cp dist/bin/frp-manager-linux-* dist/release/
+          chmod 755 dist/release/frp-manager-linux-*
+          sed "s/^SCRIPT_VERSION=.*/SCRIPT_VERSION=\"$VERSION\"/" panel/install.sh > dist/release/install.sh
+          grep -q "^SCRIPT_VERSION=\"$VERSION\"$" dist/release/install.sh
+          (cd dist/release && sha256sum frp-manager-linux-* > SHA256SUMS)
+          sh packaging/check-release-assets.sh dist/release
           sh packaging/deb/build-deb.sh "$VERSION" dist/bin dist/deb
-          ls -l dist/frp-manager.zip dist/frp-manager.zip.sha256 dist/deb/
+          ls -l dist/release dist/deb/
 
-      # Signature détachée de l'archive, vérifiée par le panel avant toute
-      # extraction. La clé privée ne vit que dans le secret ; sans elle, rien
-      # n'est publié (un panel à jour refuserait de toute façon l'archive).
-      # Detached archive signature, checked by the panel before extraction. The
-      # private key only lives in the secret; without it nothing is published
-      # (an up-to-date panel would reject the archive anyway).
-      - name: Signer l'archive de mise à jour
+      # Signature détachée des sommes, vérifiée par le panel avant de télécharger
+      # le binaire. La clé privée ne vit que dans le secret ; sans elle, rien
+      # n'est publié (un panel à jour refuserait de toute façon les sommes).
+      # Detached signature of the checksums, checked by the panel before
+      # downloading the binary. The private key only lives in the secret; without
+      # it nothing is published (an up-to-date panel would reject the checksums
+      # anyway).
+      - name: Signer les sommes de contrôle
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
@@ -177,10 +170,10 @@ jobs:
           key="$RUNNER_TEMP/update-signing-key.pem"
           printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
           chmod 600 "$key"
-          openssl pkeyutl -sign -rawin -inkey "$key" -in dist/frp-manager.zip -out dist/frp-manager.zip.sig
+          openssl pkeyutl -sign -rawin -inkey "$key" -in dist/release/SHA256SUMS -out dist/release/SHA256SUMS.sig
           rm -f "$key"
-          test "$(wc -c < dist/frp-manager.zip.sig)" -eq 64
-          ls -l dist/frp-manager.zip.sig
+          test "$(wc -c < dist/release/SHA256SUMS.sig)" -eq 64
+          ls -l dist/release/SHA256SUMS.sig
 
       # Construite pour toutes les architectures AVANT de publier quoi que ce
       # soit ; le push plus bas repart du cache.
@@ -210,7 +203,8 @@ jobs:
           jq -r .body notes.json > notes.md
           gh release create "$TAG" --verify-tag --prerelease --latest=false \
             --title "$(jq -r .name notes.json)" --notes-file notes.md \
-            dist/frp-manager.zip dist/frp-manager.zip.sha256 dist/frp-manager.zip.sig dist/deb/*.deb
+            dist/release/frp-manager-linux-* dist/release/SHA256SUMS dist/release/SHA256SUMS.sig \
+            dist/release/install.sh dist/deb/*.deb
 
       # Le site affiche la pré-release dans /demo/pre/ : sans cet appel, la vue
       # resterait l'ancienne jusqu'à sa reconstruction planifiée (toutes les 6 h).

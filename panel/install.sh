@@ -25,6 +25,11 @@ title() { echo -e "\n${BOLD}${CYAN}═══ $* ═══${RESET}\n"; }
 command -v systemctl &>/dev/null || error "$(m "systemd requis." "systemd required.")"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Version gravée dans le script publié ; vide pour une exécution depuis le
+# dépôt (dernière release stable).
+# Version stamped into the published script; empty when run from the repository
+# (latest stable release).
+SCRIPT_VERSION=""
 
 echo -e "${BOLD}"
 echo "  ███████╗██████╗ ██████╗     ███╗   ███╗  ██████╗ ██████╗ "
@@ -104,17 +109,51 @@ choose_frps_port() {
 
 title "$(m "Programme frp-manager" "frp-manager program")"
 
-# Binaire de cette architecture : bin/ de l'archive de release, ou frp-manager
-# à côté du script (compilé à la main : go build -o frp-manager ./panel)
+# Binaire de cette architecture : à côté du script (installation locale), sinon
+# téléchargé depuis la release avec sa somme SHA-256.
+# Binary for this architecture: next to the script (local install), otherwise
+# downloaded from the release with its SHA-256 checksum.
 case "$(uname -m)" in
     x86_64|amd64)          ARCH="amd64" ;;
     aarch64|arm64)         ARCH="arm64" ;;
     armv7l|armv7*|armv8l)  ARCH="armv7" ;;
     *) error "$(m "Architecture non prise en charge :" "Unsupported architecture:") $(uname -m)" ;;
 esac
-BINARY="$SCRIPT_DIR/bin/frp-manager-linux-$ARCH"
+BINARY="$SCRIPT_DIR/frp-manager-linux-$ARCH"
 [[ -f "$BINARY" ]] || BINARY="$SCRIPT_DIR/frp-manager"
-[[ -f "$BINARY" ]] || error "$(m "Programme introuvable :" "Program not found:") bin/frp-manager-linux-$ARCH"
+if [[ ! -f "$BINARY" ]]; then
+    command -v curl &>/dev/null || command -v wget &>/dev/null \
+        || error "$(m "curl ou wget requis pour télécharger le programme." "curl or wget required to download the program.")"
+    command -v sha256sum &>/dev/null \
+        || error "$(m "sha256sum requis pour vérifier le programme." "sha256sum required to verify the program.")"
+    TMP_DIR="$(mktemp -d)"
+    trap 'rm -rf "$TMP_DIR"' EXIT
+    if [[ -n "${FRP_MANAGER_VERSION:-}" ]]; then
+        VERSION="${FRP_MANAGER_VERSION#v}"
+        BASE_URL="https://github.com/Gogowwww/frp-manager/releases/download/v$VERSION"
+    elif [[ -n "$SCRIPT_VERSION" ]]; then
+        BASE_URL="https://github.com/Gogowwww/frp-manager/releases/download/v$SCRIPT_VERSION"
+    else
+        BASE_URL="https://github.com/Gogowwww/frp-manager/releases/latest/download"
+    fi
+    fetch() {
+        if command -v curl &>/dev/null; then
+            curl -fsSL "$1" -o "$2"
+        else
+            wget -qO "$2" "$1"
+        fi
+    }
+    info "$(m "Téléchargement de frp-manager ($ARCH)…" "Downloading frp-manager ($ARCH)…")"
+    fetch "$BASE_URL/frp-manager-linux-$ARCH" "$TMP_DIR/frp-manager" \
+        || error "$(m "Téléchargement du programme échoué." "Program download failed.")"
+    fetch "$BASE_URL/SHA256SUMS" "$TMP_DIR/SHA256SUMS" \
+        || error "$(m "Téléchargement des sommes échoué." "Checksums download failed.")"
+    expected="$(awk -v name="frp-manager-linux-$ARCH" '{ n=$2; sub(/^\*/, "", n); if (n == name) { print $1; exit } }' "$TMP_DIR/SHA256SUMS")"
+    [[ -n "$expected" ]] || error "$(m "Somme absente pour cette architecture." "Checksum missing for this architecture.")"
+    actual="$(sha256sum "$TMP_DIR/frp-manager" | awk '{ print $1 }')"
+    [[ "$actual" == "$expected" ]] || error "$(m "Somme SHA-256 différente de celle publiée." "SHA-256 differs from the published one.")"
+    BINARY="$TMP_DIR/frp-manager"
+fi
 
 mkdir -p "$INSTALL_DIR" "$LOG_DIR" "$STATE_DIR"
 # Fichier voisin puis renommage : le panel en marche n'est jamais à moitié remplacé

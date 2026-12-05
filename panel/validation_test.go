@@ -685,26 +685,6 @@ func TestDecompressionBombRejected(t *testing.T) {
 	}
 }
 
-func TestPanelZipChecks(t *testing.T) {
-	mk := func(name string) *zip.Reader {
-		var buf bytes.Buffer
-		zw := zip.NewWriter(&buf)
-		w, _ := zw.Create(name)
-		w.Write([]byte("x"))
-		zw.Close()
-		zr, _ := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
-		return zr
-	}
-	if err := checkPanelZip(FR, mk("frp-manager/bin/frp-manager-linux-amd64")); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"../app.py", "/etc/cron.d/x", "C:/x.py", "frp-manager\\..\\..\\x"} {
-		if checkPanelZip(FR, mk(name)) == nil {
-			t.Errorf("accepté : %s", name)
-		}
-	}
-}
-
 func TestChecksumFileParsing(t *testing.T) {
 	sums := parseChecksums("84f27e39f11169f7adcef8e8b70c9329de17747b1f14dad9fb95eef5682ea716  frp_0.71.0_linux_amd64.tar.gz\ngarbage line\n")
 	if !reflect.DeepEqual(sums, map[string]string{"frp_0.71.0_linux_amd64.tar.gz": "84f27e39f11169f7adcef8e8b70c9329de17747b1f14dad9fb95eef5682ea716"}) {

@@ -4,7 +4,7 @@
 #
 # La compilation tourne sur l'architecture du constructeur (compilation croisée
 # de Go, sans émulation) ; seule l'image finale est propre à chaque architecture.
-# --target binaries exporte les binaires des trois architectures (archive de release) :
+# --target binaries exporte les binaires des trois architectures (assets de release) :
 #   docker buildx build --target binaries --output type=local,dest=dist/bin .
 
 # Go 1.26.11 : dernier correctif de la branche, épinglé (CVE stdlib).
@@ -40,7 +40,7 @@ ARG TARGETOS TARGETARCH TARGETVARIANT
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} \
     go build -trimpath -ldflags "$LDFLAGS" -o /out/frp-manager ./panel
 
-# Binaires des trois architectures, pour l'archive frp-manager.zip et les paquets
+# Binaires des trois architectures, pour les assets de release et les paquets
 FROM source AS all-binaries
 RUN GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o /out/frp-manager-linux-amd64 ./panel \
  && GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o /out/frp-manager-linux-arm64 ./panel \

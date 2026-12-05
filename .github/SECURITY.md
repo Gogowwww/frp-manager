@@ -47,8 +47,8 @@ soon as possible. The report is credited in the release notes if you wish.
 - The supply chain: frp archives checked against the SHA-256 published with
   each fatedier/frp release; third-party mirrors (ghproxy, ghfast, gh-proxy)
   can be disabled and are never used without a checksum; the panel update
-  archive is checked against its published SHA-256 and its detached Ed25519
-  signature, whose public key is embedded in the binary.
+  checksums are checked against their detached Ed25519 signature, then the
+  binary against its SHA-256, with the public key embedded in the binary.
 
 **What the panel does not protect**
 

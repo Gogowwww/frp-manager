@@ -15,7 +15,9 @@ A self-hosted web UI and dashboard for [frp](https://github.com/fatedier/frp): r
 
 ## Quick start
 
-With Docker Compose: the image contains frps and frpc, and the panel runs them itself (standalone mode, nothing to install on the machine):
+**With apt** — once FRP Manager's repository is added: `sudo apt install frp-manager`, then `apt upgrade` for updates; see [Install with apt](https://frp-manager.org/docs/installation/#install-with-apt).
+
+**With Docker Compose** — the image contains frps and frpc, and the panel runs them itself (standalone mode, nothing to install on the machine):
 
 ```bash
 curl -O https://raw.githubusercontent.com/Gogowwww/frp-manager/main/docker-compose.yml
@@ -24,16 +26,14 @@ docker compose up -d
 
 The panel listens on all interfaces (`0.0.0.0:8765`): browse to `https://<server-address>:8765` and create the administrator account right away. To keep it reachable from the machine only, set `bind_host` to `127.0.0.1` (or `FRP_MANAGER_HOST=127.0.0.1` with Docker); see [Reaching the panel from another machine](https://frp-manager.org/docs/installation/#reaching-the-panel-from-another-machine).
 
-Without Docker, the install script sets up the panel (a single program, no dependency), frp and their systemd services:
+**Manual install** — on a machine without apt or Docker, the install script downloads the binary for this architecture and sets up the panel (a single program, no dependency), frp and their systemd services:
 
 ```bash
-curl -LO https://github.com/Gogowwww/frp-manager/releases/latest/download/frp-manager.zip
-unzip frp-manager.zip && cd frp-manager && sudo bash install.sh
+curl -fsSLO https://github.com/Gogowwww/frp-manager/releases/latest/download/install.sh
+sudo bash install.sh
 ```
 
-Or with apt, once FRP Manager's repository is added: `sudo apt install frp-manager`, then `apt upgrade` for updates; see [Install with apt](https://frp-manager.org/docs/installation/#install-with-apt).
-
-Not ready to install? The [live demo](https://frp-manager.org/demo/) runs the real interface with sample data.
+Existing installs made from the old archive can update from the panel while the first zip-free release is the latest (it carries a one-time transition archive), or run this command once; the configuration is kept. Not ready to install? The [live demo](https://frp-manager.org/demo/) runs the real interface with sample data.
 
 ## Features
 
@@ -88,7 +88,7 @@ The panel controls exposed ports and runs as root, so it is locked down by defau
 - **OpenID Connect**: authorization code flow with PKCE, `state` and `nonce`; the ID token's issuer, audience and expiry are checked; accounts are linked by provider and subject, or by an email the provider has verified.
 - **Web hardening**: CSRF token on every change, HttpOnly / SameSite=Strict / Secure cookies, Content-Security-Policy, X-Frame-Options, Referrer-Policy.
 - **System hardening**: no shell commands built from user input, allow-listed service and container names, configs confined to frp's directories, safe archive extraction.
-- **Supply chain**: frp archives checked against their published SHA-256; panel updates checked against their published SHA-256 and a detached Ed25519 signature whose public key is embedded in the binary; third-party mirrors (ghproxy, ghfast, gh-proxy) can be disabled and are never used without a checksum.
+- **Supply chain**: frp archives checked against their published SHA-256; panel updates checked against their published SHA-256 and a detached Ed25519 signature over the checksums, whose public key is embedded in the binary; third-party mirrors (ghproxy, ghfast, gh-proxy) can be disabled and are never used without a checksum.
 
 > **Docker warning**: the standalone mode (`docker-compose.yml`) only adds the `NET_ADMIN` capability, for the firewall: whoever controls the panel can change the machine's network rules. Nothing of the host is mounted, and there is no `privileged` mode or Docker socket. Read [the Docker section of the installation guide](https://frp-manager.org/docs/installation/#docker-and-portainer) before deploying it.
 

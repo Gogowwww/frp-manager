@@ -4,12 +4,10 @@
 package main
 
 import (
-	"archive/zip"
 	"crypto/ed25519"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -84,22 +82,21 @@ func githubCached(key string, fetch func() []string, fresh bool) []string {
 // ── Releases du panel ───────────────────────────────────────────────────────
 
 const (
-	panelChecksumAsset     = "frp-manager.zip.sha256" // somme SHA-256 de frp-manager.zip
-	panelSignatureAsset    = "frp-manager.zip.sig"    // signature Ed25519 détachée de l'archive
+	panelChecksumAsset     = "SHA256SUMS"     // sommes SHA-256 des binaires
+	panelSignatureAsset    = "SHA256SUMS.sig" // signature Ed25519 détachée des sommes
 	panelSignatureMaxBytes = 1024
-	panelZipMaxBytes       = 100 << 20
-	panelZipMaxUnpack      = 300 << 20
-	panelZipMaxMembers     = 2000
+	panelChecksumsMaxBytes = 64 << 10
+	panelBinaryMaxBytes    = 100 << 20
 )
 
-// Clé publique Ed25519 (base64 standard) qui authentifie les archives de mise à
+// Clé publique Ed25519 (base64 standard) qui authentifie les sommes de mise à
 // jour. La clé privée ne quitte jamais le secret CI UPDATE_SIGNING_KEY. Changer
 // de clé demande une release signée avec l'ancienne, sinon les panels installés
 // refusent la suivante : la clé se remplace donc en même temps que le code.
-// Ed25519 public key (standard base64) authenticating panel update archives. The
-// private key only lives in the UPDATE_SIGNING_KEY CI secret. Rotating it needs
-// a release signed with the old one, otherwise installed panels reject the next
-// update: the key is replaced together with the code.
+// Ed25519 public key (standard base64) authenticating panel update checksums.
+// The private key only lives in the UPDATE_SIGNING_KEY CI secret. Rotating it
+// needs a release signed with the old one, otherwise installed panels reject
+// the next update: the key is replaced together with the code.
 var panelUpdatePublicKeyB64 = "sD/jPXL5m8sbt8sg7qYt279ut70gvcdqzeBjUvtKLxI="
 
 func panelUpdateKey() ed25519.PublicKey {
@@ -110,15 +107,15 @@ func panelUpdateKey() ed25519.PublicKey {
 	return ed25519.PublicKey(b)
 }
 
-// verifyPanelSignature : archive signée par la clé de mise à jour. La signature
+// verifyPanelSignature : fichier signé par la clé de mise à jour. La signature
 // est brute (64 octets), telle que produite par « openssl pkeyutl -sign -rawin ».
-// verifyPanelSignature: archive signed by the update key. The signature is raw
+// verifyPanelSignature: file signed by the update key. The signature is raw
 // (64 bytes), as produced by "openssl pkeyutl -sign -rawin".
-func verifyPanelSignature(pub ed25519.PublicKey, archive string, sig []byte) bool {
+func verifyPanelSignature(pub ed25519.PublicKey, path string, sig []byte) bool {
 	if len(pub) != ed25519.PublicKeySize || len(sig) != ed25519.SignatureSize {
 		return false
 	}
-	data, err := os.ReadFile(archive)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return false
 	}
@@ -186,12 +183,12 @@ func fetchPanelRelease(l Lang, includePre bool) (map[string]any, error) {
 	return panelWebRelease(tag, latest), nil
 }
 
-// panelWebRelease : release reconstituée sans l'API (l'archive publiée par la
-// CI porte toujours le nom frp-manager.zip ; plus récente que « latest » :
-// pré-release).
+// panelWebRelease : release reconstituée sans l'API (le binaire de cette
+// architecture et les sommes publiées par la CI ont un nom fixe ; plus récente
+// que « latest » : pré-release).
 func panelWebRelease(tag, latest string) map[string]any {
 	var assets []any
-	for _, name := range []string{"frp-manager.zip", panelChecksumAsset, panelSignatureAsset} {
+	for _, name := range []string{panelBinaryName, panelChecksumAsset, panelSignatureAsset} {
 		assets = append(assets, map[string]any{"name": name,
 			"browser_download_url": "https://github.com/" + panelGitHubRepo + "/releases/download/" + tag + "/" + name})
 	}
@@ -305,9 +302,9 @@ var (
 )
 
 // ── Mise à jour du panel ────────────────────────────────────────────────────
-// L'archive frp-manager.zip contient le binaire de chaque architecture
-// (bin/frp-manager-linux-<arch>) et install.sh : le binaire de cette machine
-// remplace celui qui tourne, puis le service redémarre.
+// Les assets de release contiennent le binaire de chaque architecture
+// (frp-manager-linux-<arch>), SHA256SUMS et sa signature : le binaire de cette
+// machine remplace celui qui tourne, puis le service redémarre.
 
 var panelBinaryName = "frp-manager-linux-" + map[string]string{"amd64": "amd64", "arm64": "arm64", "arm": "armv7"}[getArch()]
 
@@ -321,65 +318,45 @@ func installedByApt() bool {
 	return exe == "/usr/bin/frp-manager" && fileExists("/var/lib/dpkg/info/frp-manager.list")
 }
 
-// checkPanelZip : erreur si l'archive est suspecte (chemins absolus ou avec
-// « .. », liens symboliques, trop d'entrées ou trop grosse décompressée).
-func checkPanelZip(l Lang, zr *zip.Reader) error {
-	if len(zr.File) > panelZipMaxMembers {
-		return errors.New(l.M("archive refusée : trop d'entrées", "archive rejected: too many entries"))
+// installPanelBinary : remplace l'exécutable par le binaire téléchargé, après
+// avoir vérifié qu'il démarre.
+// installPanelBinary: replaces the executable with the downloaded binary, after
+// checking that it starts.
+func installPanelBinary(l Lang, src, exe string) error {
+	next := exe + ".new"
+	in, err := os.Open(src)
+	if err != nil {
+		return err
 	}
-	var total uint64
-	driveRe := regexp.MustCompile(`^[A-Za-z]:`)
-	for _, f := range zr.File {
-		name := strings.ReplaceAll(f.Name, "\\", "/")
-		dotdot := false
-		for _, p := range strings.Split(name, "/") {
-			if p == ".." {
-				dotdot = true
-			}
+	defer in.Close()
+	out, err := os.OpenFile(next, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err = io.Copy(out, in); err == nil {
+		err = out.Chmod(0o755)
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(next)
+		return err
+	}
+	ok, _, stderr := runCmd([]string{next, "--version"}, 30*time.Second)
+	if !ok {
+		os.Remove(next)
+		msg := strings.TrimSpace(stderr)
+		if msg == "" {
+			msg = "--version"
 		}
-		if strings.HasPrefix(name, "/") || driveRe.MatchString(name) || dotdot {
-			return errors.New(l.M("archive refusée : chemin suspect « "+f.Name+" »", "archive rejected: suspicious path “"+f.Name+"”"))
-		}
-		if f.Mode()&os.ModeSymlink != 0 {
-			return errors.New(l.M("archive refusée : lien symbolique « "+f.Name+" »", "archive rejected: symbolic link “"+f.Name+"”"))
-		}
-		total += f.UncompressedSize64
-		if total > panelZipMaxUnpack {
-			return errors.New(l.M("archive refusée : trop volumineuse une fois décompressée", "archive rejected: too large once decompressed"))
-		}
+		return fmt.Errorf("%s", l.M("le binaire ne démarre pas : "+msg, "the binary does not start: "+msg))
+	}
+	if err := os.Rename(next, exe); err != nil {
+		os.Remove(next)
+		return err
 	}
 	return nil
-}
-
-// extractZipFile écrit l'entrée name (chemins normalisés en /) dans dst.
-func extractZipFile(zr *zip.Reader, suffix, dst string, mode os.FileMode) (bool, error) {
-	for _, f := range zr.File {
-		name := strings.ReplaceAll(f.Name, "\\", "/")
-		if name != suffix && !strings.HasSuffix(name, "/"+suffix) {
-			continue
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return true, err
-		}
-		tmp := dst + ".frpm-new"
-		w, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-		if err != nil {
-			rc.Close()
-			return true, err
-		}
-		_, err = io.Copy(w, io.LimitReader(rc, panelZipMaxUnpack))
-		rc.Close()
-		if cerr := w.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			os.Remove(tmp)
-			return true, err
-		}
-		return true, os.Rename(tmp, dst)
-	}
-	return false, nil
 }
 
 func runPanelUpdate(l Lang, prerelease bool) {
@@ -400,20 +377,21 @@ func runPanelUpdate(l Lang, prerelease bool) {
 			fmt.Sprintf("[ERROR] %s is not newer than v%s: nothing to do.", tag, panelVersion)))
 		return
 	}
-	zipURL, sumURL, sigURL := "", "", ""
+	binaryURL, sumURL, sigURL := "", "", ""
 	for _, item := range listv(data, "assets") {
 		a, _ := item.(map[string]any)
-		name := str(a, "name", "")
-		if strings.HasSuffix(name, ".zip") && strings.Contains(name, "frp-manager") && zipURL == "" {
-			zipURL = str(a, "browser_download_url", "")
-		} else if name == panelChecksumAsset {
+		switch name := str(a, "name", ""); name {
+		case panelBinaryName:
+			binaryURL = str(a, "browser_download_url", "")
+		case panelChecksumAsset:
 			sumURL = str(a, "browser_download_url", "")
-		} else if name == panelSignatureAsset {
+		case panelSignatureAsset:
 			sigURL = str(a, "browser_download_url", "")
 		}
 	}
-	if zipURL == "" {
-		logf(l.M("[ERROR] Aucun asset .zip trouvé dans la release.", "[ERROR] No .zip asset found in the release."))
+	if binaryURL == "" {
+		logf(l.M("[ERROR] Aucun binaire pour cette architecture dans la release.",
+			"[ERROR] No binary for this architecture in the release."))
 		return
 	}
 	key := panelUpdateKey()
@@ -422,9 +400,9 @@ func runPanelUpdate(l Lang, prerelease bool) {
 			"[ERROR] Update public key missing or invalid: update cancelled"))
 		return
 	}
-	if sigURL == "" {
-		logf(l.M("[ERROR] Pas de signature publiée pour cette release : mise à jour annulée",
-			"[ERROR] No signature published for this release: update cancelled"))
+	if sumURL == "" || sigURL == "" {
+		logf(l.M("[ERROR] Sommes ou signature absentes de la release : mise à jour annulée",
+			"[ERROR] Checksums or signature missing from the release: update cancelled"))
 		return
 	}
 	sig, err := fetchPanelSignature(sigURL)
@@ -432,24 +410,31 @@ func runPanelUpdate(l Lang, prerelease bool) {
 		logf(l.M("[ERROR] Signature illisible : "+err.Error(), "[ERROR] Unreadable signature: "+err.Error()))
 		return
 	}
-	// Le binaire remplace celui qui tourne : jamais sans somme de contrôle
-	expected := ""
-	if sumURL != "" {
-		if resp, err := httpGet(sumURL, 30*time.Second, nil); err == nil {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-			resp.Body.Close()
-			if m := regexp.MustCompile(`^\s*([0-9a-fA-F]{64})\b`).FindStringSubmatch(string(body)); resp.StatusCode < 400 && m != nil {
-				expected = strings.ToLower(m[1])
-			}
-		}
+	sumTmp, _, err := downloadToTemp(l, sumURL, ".sha256sums", panelChecksumsMaxBytes)
+	if err != nil {
+		logf(l.M("[ERROR] Sommes illisibles : "+err.Error(), "[ERROR] Unreadable checksums: "+err.Error()))
+		return
 	}
+	defer os.Remove(sumTmp)
+	if !verifyPanelSignature(key, sumTmp, sig) {
+		logf(l.M("[ERROR] Signature Ed25519 invalide : mise à jour annulée",
+			"[ERROR] Invalid Ed25519 signature: update cancelled"))
+		return
+	}
+	logf(l.M("[OK] Signature Ed25519 vérifiée", "[OK] Ed25519 signature verified"))
+	sumsRaw, err := os.ReadFile(sumTmp)
+	if err != nil {
+		logf(l.M("[ERROR] Sommes illisibles : "+err.Error(), "[ERROR] Unreadable checksums: "+err.Error()))
+		return
+	}
+	expected := parseChecksums(string(sumsRaw))[panelBinaryName]
 	if expected == "" {
-		logf(l.M("[ERROR] Pas de somme SHA-256 publiée pour cette release : mise à jour annulée",
-			"[ERROR] No SHA-256 published for this release: update cancelled"))
+		logf(l.M("[ERROR] Somme absente pour "+panelBinaryName+" : mise à jour annulée",
+			"[ERROR] No checksum for "+panelBinaryName+": update cancelled"))
 		return
 	}
 	logf(l.M("[INFO] Téléchargement de "+tag+"…", "[INFO] Downloading "+tag+"…"))
-	tmp, digest, err := downloadToTemp(l, zipURL, ".zip", panelZipMaxBytes)
+	tmp, digest, err := downloadToTemp(l, binaryURL, ".bin", panelBinaryMaxBytes)
 	if err != nil {
 		logf(l.M("[ERROR] Téléchargement échoué : "+err.Error(), "[ERROR] Download failed: "+err.Error()))
 		return
@@ -461,23 +446,6 @@ func runPanelUpdate(l Lang, prerelease bool) {
 		return
 	}
 	logf(l.M("[OK] Somme SHA-256 vérifiée", "[OK] SHA-256 verified"))
-	if !verifyPanelSignature(key, tmp, sig) {
-		logf(l.M("[ERROR] Signature Ed25519 invalide : mise à jour annulée",
-			"[ERROR] Invalid Ed25519 signature: update cancelled"))
-		return
-	}
-	logf(l.M("[OK] Signature Ed25519 vérifiée", "[OK] Ed25519 signature verified"))
-	logf(l.M("[INFO] Extraction…", "[INFO] Extracting…"))
-	zr, err := zip.OpenReader(tmp)
-	if err != nil {
-		logf(l.M("[ERROR] Extraction : "+err.Error(), "[ERROR] Extraction: "+err.Error()))
-		return
-	}
-	defer zr.Close()
-	if err := checkPanelZip(l, &zr.Reader); err != nil {
-		logf(l.M("[ERROR] Extraction : "+err.Error(), "[ERROR] Extraction: "+err.Error()))
-		return
-	}
 	exe, err := os.Executable()
 	if err == nil {
 		exe, err = filepath.EvalSymlinks(exe)
@@ -486,20 +454,12 @@ func runPanelUpdate(l Lang, prerelease bool) {
 		logf("[ERROR] " + err.Error())
 		return
 	}
-	found, err := extractZipFile(&zr.Reader, "bin/"+panelBinaryName, exe, 0o755)
-	if !found {
-		logf(l.M("[ERROR] Absent du zip : bin/"+panelBinaryName, "[ERROR] Missing from the zip: bin/"+panelBinaryName))
-		return
-	}
-	if err != nil {
-		logf(l.M("[ERROR] Extraction : "+err.Error(), "[ERROR] Extraction: "+err.Error()))
+	logf(l.M("[INFO] Installation…", "[INFO] Installing…"))
+	if err := installPanelBinary(l, tmp, exe); err != nil {
+		logf(l.M("[ERROR] Installation : "+err.Error(), "[ERROR] Installation: "+err.Error()))
 		return
 	}
 	logf(l.M("[INFO] Mis à jour : "+exe, "[INFO] Updated: "+exe))
-	installSh := filepath.Join(filepath.Dir(exe), "install.sh")
-	if ok, err := extractZipFile(&zr.Reader, "install.sh", installSh, 0o755); ok && err == nil {
-		logf(l.M("[INFO] Mis à jour : install.sh", "[INFO] Updated: install.sh"))
-	}
 	st := loadState()
 	st["panel_version"] = strings.TrimPrefix(tag, "v")
 	if err := saveState(st); err != nil {

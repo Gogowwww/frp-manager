@@ -44,7 +44,6 @@ directly). The live demo is built from `panel/templates/`.
 
 ```bash
 go vet ./... && go test ./... && gofmt -l .
-python3 -m py_compile packaging/python-bridge/app.py   # Python bridge
 ```
 
 - One pull request = one topic. Describe the problem it solves and how you
@@ -92,6 +91,12 @@ website is built from a private repository and deployed to Cloudflare Pages;
 - **Final release**: `promote.yml` (Actions → "Promote", tag `vX.Y.Z`) makes
   the same pre-release final, without rebuilding it: what was tried is exactly
   what gets published (`:latest` image, `stable` apt distribution).
+- **Zip-free transition**: the first zip-free release can receive a one-time
+  `frp-manager.zip` for panels ≤ 1.11.0. After promotion, run Actions →
+  "Transition zip" with the tag and `transition`. Keep that release as
+  `latest` until script installs have migrated, or run the workflow again for
+  the next release: old panels only look at the latest release, never at an
+  older asset. The normal `release.yml` workflow never publishes a zip.
 - **GitHub protections** (Settings → Rules): `main` and `blocklists` cannot
   be deleted or force-pushed, and `v*` tags cannot be deleted or moved. To
   redo a tag, turn off the "Tags de version" ruleset first, then turn it back

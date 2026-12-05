@@ -15,7 +15,9 @@
 
 ## 快速开始
 
-使用 Docker Compose：镜像包含 frps 和 frpc，面板会自行启动它们（独立模式，无需在机器上安装其他东西）：
+**使用 apt** — 添加 FRP Manager 的软件源后：`sudo apt install frp-manager`，之后用 `apt upgrade` 更新；请参阅[使用 apt 安装](https://frp-manager.org/zh/docs/installation/)。
+
+**使用 Docker Compose** — 镜像包含 frps 和 frpc，面板会自行启动它们（独立模式，无需在机器上安装其他东西）：
 
 ```bash
 curl -O https://raw.githubusercontent.com/Gogowwww/frp-manager/main/docker-compose.yml
@@ -24,16 +26,14 @@ docker compose up -d
 
 面板只监听 `127.0.0.1:8765`。在你的电脑上建立 SSH 隧道 `ssh -L 8765:127.0.0.1:8765 user@server`，然后打开 `https://127.0.0.1:8765` 并创建管理员账户。如果要从局域网访问，请参阅[从另一台机器访问面板](https://frp-manager.org/zh/docs/installation/)。
 
-不使用 Docker 时，安装脚本会配置面板（单个程序，无额外依赖）、frp 及其 systemd 服务：
+**手动安装** — 在没有 apt 或 Docker 的机器上，安装脚本会下载对应架构的二进制文件，并配置面板（单个程序，无额外依赖）、frp 及其 systemd 服务：
 
 ```bash
-curl -LO https://github.com/Gogowwww/frp-manager/releases/latest/download/frp-manager.zip
-unzip frp-manager.zip && cd frp-manager && sudo bash install.sh
+curl -fsSLO https://github.com/Gogowwww/frp-manager/releases/latest/download/install.sh
+sudo bash install.sh
 ```
 
-添加 FRP Manager 的软件源后，也可以使用 apt：`sudo apt install frp-manager`，之后用 `apt upgrade` 更新；请参阅[使用 apt 安装](https://frp-manager.org/zh/docs/installation/)。
-
-还没准备安装？[在线演示](https://frp-manager.org/demo/?lang=zh)使用示例数据运行真实界面。
+使用旧归档安装的现有实例，在第一个无 zip 发布仍为最新版时可以从面板更新（该发布附带一次性过渡归档），也可以运行一次此命令；配置会保留。还没准备安装？[在线演示](https://frp-manager.org/demo/?lang=zh)使用示例数据运行真实界面。
 
 ## 功能
 
@@ -88,7 +88,7 @@ frp 是通过 TOML 文件配置的单个二进制文件。手动运行没有问�
 - **OpenID Connect**：使用带 PKCE 的授权码流程、`state` 和 `nonce`；校验 ID 令牌的签发者、受众和有效期；账户按提供商和主体关联，或按提供商验证过的电子邮件关联。
 - **Web 加固**：每次更改都校验 CSRF 令牌，使用 HttpOnly / SameSite=Strict / Secure Cookie、Content-Security-Policy、X-Frame-Options 和 Referrer-Policy。
 - **系统加固**：不会用用户输入拼接 shell 命令；服务和容器名称使用白名单；配置限制在 frp 的目录内；安全解压归档。
-- **供应链**：frp 归档对照发布的 SHA-256 校验；面板更新对照发布的 SHA-256 以及内嵌于二进制的公钥所验证的独立 Ed25519 签名；第三方镜像（ghproxy、ghfast、gh-proxy）可以禁用，且没有校验和时绝不使用。
+- **供应链**：frp 归档对照发布的 SHA-256 校验；面板更新对照发布的 SHA-256 以及独立 Ed25519 签名（对校验和文件签名，公钥内嵌于二进制）；第三方镜像（ghproxy、ghfast、gh-proxy）可以禁用，且没有校验和时绝不使用。
 
 > **Docker 警告**：独立模式（`docker-compose.yml`）只添加 `NET_ADMIN` 能力，用于防火墙：控制面板的人可以修改机器的网络规则。不会挂载主机的任何内容，也没有 `privileged` 模式或 Docker socket。部署前请阅读[安装指南的 Docker 部分](https://frp-manager.org/zh/docs/installation/)。
 

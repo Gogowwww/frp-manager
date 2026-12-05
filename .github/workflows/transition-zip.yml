@@ -1,0 +1,162 @@
+# GitHub Actions : archive de transition pour les panels ≤ 1.11.0.
+# GitHub Actions: transition archive for panels ≤ 1.11.0.
+#
+# Une seule fois, après la promotion de la première release sans zip. Les
+# panels ≤ 1.11.0 cherchent encore frp-manager.zip, .sha256 et .sig : ce
+# workflow reconstruit cette archive à partir des binaires directs de la
+# release, la signe avec la clé de mise à jour et l'ajoute à la release. Le
+# bouton « Mettre à jour » fonctionne alors une dernière fois ; les mises à
+# jour suivantes passent par les binaires signés.
+#
+# Ne se déclenche jamais sur un tag : le workflow normal (release.yml) ne
+# publie pas de zip. À lancer manuellement, une seule fois, puis ne plus
+# l'utiliser. Le faire sur la release qui est « latest » : un panel ≤ 1.11.0 ne
+# regarde que la dernière release, jamais un asset d'une release plus ancienne.
+#
+# Once, after the promotion of the first zip-free release. Panels ≤ 1.11.0
+# still look for frp-manager.zip, .sha256 and .sig: this workflow rebuilds that
+# archive from the release's direct binaries, signs it with the update key and
+# attaches it to the release. The "Update" button then works one last time;
+# later updates use the signed binaries.
+#
+# Never triggered by a tag: the normal release workflow (release.yml) does not
+# publish a zip. Run it manually once, then do not use it again.
+
+name: Transition zip
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (ex. v1.12.0), après promotion"
+        required: true
+        type: string
+      confirm:
+        description: "Taper « transition » pour confirmer"
+        required: true
+        type: string
+
+permissions:
+  contents: write # release
+
+concurrency:
+  group: transition-zip-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  attach:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Vérifier la demande
+        env:
+          TAG: ${{ inputs.tag }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -eu
+          [ "$CONFIRM" = "transition" ] \
+            || { echo "Confirmation absente : taper « transition »"; exit 1; }
+          echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
+            || { echo "Tag invalide : $TAG"; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Vérifier la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          gh release view "$TAG" --json isDraft,isPrerelease,assets > release.json
+          jq -e '.isDraft == false' release.json >/dev/null \
+            || { echo "Release $TAG encore en brouillon"; exit 1; }
+          for name in frp-manager-linux-amd64 frp-manager-linux-arm64 frp-manager-linux-armv7 SHA256SUMS install.sh; do
+            jq -e --arg n "$name" '.assets[] | select(.name == $n)' release.json >/dev/null \
+              || { echo "Asset absent de $TAG : $name"; exit 1; }
+          done
+          if jq -e '.isPrerelease' release.json >/dev/null; then
+            echo "::warning::Release $TAG encore en pré-release : les panels stables ne la verront qu'après promotion"
+          fi
+          # Un panel ≤ 1.11.0 ne regarde que la dernière release : attacher le zip
+          # à une release plus ancienne ne servirait à rien.
+          # A panel ≤ 1.11.0 only looks at the latest release: attaching the zip
+          # to an older release would be useless.
+          latest=$(gh release view --json tagName --jq .tagName)
+          [ "$latest" = "$TAG" ] \
+            || { echo "::error::Release $TAG n'est pas la dernière ($latest) : les anciens panels ne la verront pas"; exit 1; }
+
+      - name: Télécharger les assets directs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          mkdir -p transition-assets
+          gh release download "$TAG" --dir transition-assets \
+            --pattern 'frp-manager-linux-*' \
+            --pattern 'SHA256SUMS' \
+            --pattern 'install.sh'
+          ls -l transition-assets
+
+      - name: Ajouter le pont Python (panels ≤ 0.0.57)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          # Dernier tag qui contient le pont Python, retiré ensuite du dépôt.
+          # Last tag that still has the Python bridge, removed from the repo later.
+          gh api "repos/$REPO/contents/packaging/python-bridge/app.py?ref=v1.11.0" \
+            --jq .content | base64 -d > transition-assets/app.py
+          sed -i "s/__VERSION__/$version/" transition-assets/app.py
+          grep -q "VERSION = \"$version\"" transition-assets/app.py
+          python3 -m py_compile transition-assets/app.py
+
+      - name: Construire l'archive de transition
+        run: sh packaging/build-transition-zip.sh transition-assets dist/transition
+
+      - name: Signer l'archive
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          set -eu
+          [ -n "$UPDATE_SIGNING_KEY" ] \
+            || { echo "Secret UPDATE_SIGNING_KEY absent : publication bloquée"; exit 1; }
+          key="$RUNNER_TEMP/update-signing-key.pem"
+          pub="$RUNNER_TEMP/update-signing-key.pub"
+          trap 'rm -f "$key" "$pub"' EXIT
+          printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key"
+          chmod 600 "$key"
+          # La clé publique est gravée dans les panels ≤ 1.11.0 : refuser une
+          # autre clé, sinon ils rejetteraient l'archive de transition.
+          expected="sD/jPXL5m8sbt8sg7qYt279ut70gvcdqzeBjUvtKLxI="
+          actual=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64 -w0)
+          [ "$actual" = "$expected" ] \
+            || { echo "UPDATE_SIGNING_KEY ne correspond pas à la clé publique des panels"; exit 1; }
+          openssl pkeyutl -sign -rawin -inkey "$key" \
+            -in dist/transition/frp-manager.zip \
+            -out dist/transition/frp-manager.zip.sig
+          openssl pkey -in "$key" -pubout -out "$pub"
+          openssl pkeyutl -verify -pubin -inkey "$pub" -rawin \
+            -in dist/transition/frp-manager.zip \
+            -sigfile dist/transition/frp-manager.zip.sig
+          test "$(wc -c < dist/transition/frp-manager.zip.sig)" -eq 64
+          ls -l dist/transition/frp-manager.zip dist/transition/frp-manager.zip.sig
+
+      - name: Publier sur la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          gh release upload "$TAG" \
+            dist/transition/frp-manager.zip \
+            dist/transition/frp-manager.zip.sha256 \
+            dist/transition/frp-manager.zip.sig \
+            --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx 'frp-manager.zip'
+          echo "Archive de transition attachée à $TAG" >> "$GITHUB_STEP_SUMMARY"
+          echo "Les panels ≤ 1.11.0 peuvent maintenant se mettre à jour une dernière fois." >> "$GITHUB_STEP_SUMMARY"

@@ -1,10 +1,9 @@
 # GitHub Actions : intégration continue du panel Go, à chaque push sur main et
-# sur les pull requests : tests Go (go vet, go test, gofmt), programme des trois
-# architectures, archive frp-manager.zip et paquets .deb, outils et scripts.
+# sur les pull requests : tests Go (go vet, go test, gofmt), programmes des
+# trois architectures, assets de release et paquets .deb, outils et scripts.
 # GitHub Actions: continuous integration of the Go panel, on every push to main
-# and on pull requests: Go tests (go vet, go test, gofmt), program for the
-# three architectures, frp-manager.zip archive and .deb packages, tools and
-# scripts.
+# and on pull requests: Go tests (go vet, go test, gofmt), programs for the
+# three architectures, release assets and .deb packages, tools and scripts.
 #
 # Sur main seulement : les paquets partent dans le canal « dev » du dépôt APT
 # (apt.frp-manager.org, servi par Cloudflare Pages), puis s'installent par apt
@@ -59,11 +58,12 @@ jobs:
             --output type=local,dest=ci/bin .
           ls -l ci/bin
           sh -n packaging/deb/postinst && sh -n packaging/deb/prerm && sh -n packaging/deb/postrm
-          mkdir -p ci/frp-manager/bin
-          cp ci/bin/frp-manager-linux-* ci/frp-manager/bin/
-          cp panel/install.sh ci/frp-manager/
-          sed "s/__VERSION__/$PANEL_VERSION/" packaging/python-bridge/app.py > ci/frp-manager/app.py
-          (cd ci && zip -qr frp-manager.zip frp-manager && ls -l frp-manager.zip)
+          mkdir -p ci/release
+          cp ci/bin/frp-manager-linux-* ci/release/
+          cp panel/install.sh ci/release/
+          (cd ci/release && sha256sum frp-manager-linux-* > SHA256SUMS)
+          sh packaging/check-release-assets.sh ci/release
+          ls -l ci/release
           sh packaging/deb/build-deb.sh "$DEB_VERSION" ci/bin ci/deb
           for f in ci/deb/*.deb; do
             dpkg-deb --field "$f" Package Version Architecture | tr '\n' ' '; echo
@@ -86,12 +86,12 @@ jobs:
 
   # Le reste du dépôt (le panel et ses sous-paquets, dont panel/netaddr, sont
   # testés par le job go, dans l'image) : outils (robot des listes, notes de
-  # release), vulnérabilités connues des dépendances, syntaxe des scripts shell
-  # et de la passerelle Python.
+  # release), vulnérabilités connues des dépendances et syntaxe des scripts
+  # shell.
   # The rest of the repository (the panel and its sub-packages, panel/netaddr
   # included, are tested by the go job, in the image): tools (lists bot, release
-  # notes), known vulnerabilities of dependencies, syntax of the shell scripts
-  # and of the Python bridge.
+  # notes), known vulnerabilities of dependencies and syntax of the shell
+  # scripts.
   outils:
     runs-on: ubuntu-24.04
     permissions:
@@ -132,12 +132,11 @@ jobs:
           test -z "$(gofmt -l .)" || { echo "gofmt :"; gofmt -l .; exit 1; }
           go vet ./...
           if [ -d tools ]; then go test -count=1 ./tools/...; fi
-          go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
           bash -n panel/install.sh
-          for f in packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm packaging/deb/build-deb.sh packaging/deb/publish-pages.sh; do
+          for f in packaging/check-release-assets.sh packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm packaging/deb/build-deb.sh packaging/deb/publish-pages.sh; do
             sh -n "$f"
           done
-          python3 -m py_compile packaging/python-bridge/app.py
 
   # Installation par apt depuis apt.frp-manager.org (Cloudflare Pages), comme sur
   # une vraie machine : clé, source, paquet, panel qui répond, puis désinstallation

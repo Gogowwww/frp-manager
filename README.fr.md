@@ -15,7 +15,9 @@ Interface web et tableau de bord auto-hébergés pour [frp](https://github.com/f
 
 ## Démarrage rapide
 
-Avec Docker Compose : l'image contient frps et frpc, et le panel les lance lui-même (mode autonome, rien à installer sur la machine) :
+**Avec apt** — après avoir ajouté le dépôt de FRP Manager une fois : `sudo apt install frp-manager`, puis `apt upgrade` pour les mises à jour ; voir [Installation avec apt](https://frp-manager.org/fr/docs/installation/#installation-avec-apt).
+
+**Avec Docker Compose** — l'image contient frps et frpc, et le panel les lance lui-même (mode autonome, rien à installer sur la machine) :
 
 ```bash
 curl -O https://raw.githubusercontent.com/Gogowwww/frp-manager/main/docker-compose.yml
@@ -24,16 +26,14 @@ docker compose up -d
 
 Le panel écoute sur toutes les interfaces (`0.0.0.0:8765`) : allez sur `https://<adresse-du-serveur>:8765` et créez l'identifiant administrateur dès la première ouverture. Pour le limiter à la machine, réglez `bind_host` sur `127.0.0.1` (ou `FRP_MANAGER_HOST=127.0.0.1` avec Docker) ; voir [Accéder au panel depuis un autre poste](https://frp-manager.org/fr/docs/installation/#accéder-au-panel-depuis-un-autre-poste).
 
-Sans Docker, le script d'installation met en place le panel (un seul programme, sans dépendance), frp et leurs services systemd :
+**Installation manuelle** — sur une machine sans apt ni Docker, le script télécharge le binaire de cette architecture et met en place le panel (un seul programme, sans dépendance), frp et leurs services systemd :
 
 ```bash
-curl -LO https://github.com/Gogowwww/frp-manager/releases/latest/download/frp-manager.zip
-unzip frp-manager.zip && cd frp-manager && sudo bash install.sh
+curl -fsSLO https://github.com/Gogowwww/frp-manager/releases/latest/download/install.sh
+sudo bash install.sh
 ```
 
-Ou avec apt, après avoir ajouté le dépôt de FRP Manager une fois : `sudo apt install frp-manager`, puis `apt upgrade` pour les mises à jour ; voir [Installation avec apt](https://frp-manager.org/fr/docs/installation/#installation-avec-apt).
-
-Pas encore prêt à installer ? La [démo en ligne](https://frp-manager.org/demo/) fait tourner la vraie interface avec des données fictives.
+Une installation existante faite avec l'ancienne archive peut se mettre à jour depuis le panel tant que la première release sans zip est la dernière (elle porte une archive de transition unique), ou relancer cette commande une fois ; sa configuration est conservée. Pas encore prêt à installer ? La [démo en ligne](https://frp-manager.org/demo/) fait tourner la vraie interface avec des données fictives.
 
 ## Fonctionnalités
 
@@ -88,7 +88,7 @@ Le panel contrôle des ports exposés et tourne en root : il est verrouillé par
 - **OpenID Connect** : flux « authorization code » avec PKCE, `state` et `nonce` ; émetteur, audience et expiration du jeton d'identité vérifiés ; comptes liés par fournisseur et sujet, ou par un e-mail vérifié par le fournisseur.
 - **Durcissement web** : jeton CSRF sur chaque modification, cookies HttpOnly / SameSite=Strict / Secure, Content-Security-Policy, X-Frame-Options, Referrer-Policy.
 - **Durcissement système** : aucune commande shell construite à partir d'une saisie, noms de services et de conteneurs sur liste blanche, configurations confinées aux dossiers de frp, extraction d'archives sécurisée.
-- **Chaîne d'approvisionnement** : archives frp vérifiées par leur somme SHA-256 publiée ; mises à jour du panel vérifiées par leur somme SHA-256 et une signature Ed25519 détachée dont la clé publique est embarquée dans le binaire ; miroirs tiers (ghproxy, ghfast, gh-proxy) désactivables et jamais utilisés sans somme de contrôle.
+- **Chaîne d'approvisionnement** : archives frp vérifiées par leur somme SHA-256 publiée ; mises à jour du panel vérifiées par leur somme SHA-256 et une signature Ed25519 détachée des sommes, dont la clé publique est embarquée dans le binaire ; miroirs tiers (ghproxy, ghfast, gh-proxy) désactivables et jamais utilisés sans somme de contrôle.
 
 > **Avertissement Docker** : le mode autonome (`docker-compose.yml`) n'ajoute que la capacité `NET_ADMIN`, pour le pare-feu : qui contrôle le panel peut modifier les règles réseau de la machine. Rien de l'hôte n'est monté, et il n'y a ni mode `privileged` ni socket Docker. Lisez [la section Docker du guide d'installation](https://frp-manager.org/fr/docs/installation/#docker-et-portainer) avant de le déployer.
 
