@@ -35,7 +35,6 @@ const (
 	tokensMax = 20
 
 	loginLinkDefaultDays = 30
-	loginLinkMaxDays     = 365
 
 	// loginLinkCookie : preuve que la page de confirmation a bien été ouverte
 	// dans ce navigateur. Sans elle, un autre site pourrait poster le lien d'un
@@ -139,8 +138,12 @@ func tokenAccount(k tokenKind, raw string) (User, string, bool) {
 	if u == nil || !boolv(u, "enabled", true) {
 		return nil, "", false
 	}
-	if k.key == loginLinksKey && num(rec, "expires", 0) <= float64(time.Now().Unix()) {
-		return nil, "", false
+	if k.key == loginLinksKey {
+		// expires = 0 : lien sans expiration.
+		// expires = 0: link that never expires.
+		if exp := num(rec, "expires", 0); exp > 0 && exp <= float64(time.Now().Unix()) {
+			return nil, "", false
+		}
 	}
 	return u, id, true
 }
@@ -195,13 +198,33 @@ func touchToken(k tokenKind, id string) {
 	setCfg(next)
 }
 
-// pruneLoginLinks : retire les liens expirés au passage d'une écriture.
-// pruneLoginLinks: drops expired links when a write happens.
+// loginLinkExpiry : date d'expiration d'un lien ; 0 pour un lien sans
+// expiration. Les valeurs positives sont bornées très loin dans le futur pour
+// que le calcul ne déborde pas (et non pour limiter la durée choisie).
+// loginLinkExpiry: a link's expiry date; 0 for a link that never expires.
+// Positive values are clamped very far in the future so the computation cannot
+// overflow (not to cap the chosen duration).
+func loginLinkExpiry(days int) float64 {
+	if days <= 0 {
+		return 0
+	}
+	const maxDays = 3652058 // de 1970 à l'an 10000
+	if days > maxDays {
+		days = maxDays
+	}
+	return float64(time.Now().AddDate(0, 0, days).Unix())
+}
+
+// pruneLoginLinks : retire les liens expirés au passage d'une écriture (les
+// liens sans expiration restent).
+// pruneLoginLinks: drops expired links when a write happens (links that never
+// expire stay).
 func pruneLoginLinks(tokens map[string]any) {
 	now := float64(time.Now().Unix())
 	for id, v := range tokens {
 		rec, ok := v.(map[string]any)
-		if !ok || num(rec, "expires", 0) < now {
+		exp := num(rec, "expires", 0)
+		if !ok || (exp > 0 && exp < now) {
 			delete(tokens, id)
 		}
 	}
@@ -227,7 +250,7 @@ func tokenViews(k tokenKind, uid string) []J {
 		if !ok || str(rec, "uid", "") != uid {
 			continue
 		}
-		if k.key == loginLinksKey && num(rec, "expires", 0) < now {
+		if exp := num(rec, "expires", 0); k.key == loginLinksKey && exp > 0 && exp < now {
 			continue
 		}
 		out = append(out, tokenView(k, id, rec))
@@ -303,7 +326,10 @@ func (c *Ctx) loginLinkPage(token string) {
 		SameSite: http.SameSiteStrictMode, MaxAge: int(loginLinkTTL.Seconds())})
 
 	rec, _ := mapv(cfg(), loginLinksKey)[id].(map[string]any)
-	expires := time.Unix(int64(num(rec, "expires", 0)), 0).Format("2006-01-02 15:04")
+	expires := c.M("Jamais", "Never")
+	if at := int64(num(rec, "expires", 0)); at > 0 {
+		expires = time.Unix(at, 0).Format("2006-01-02 15:04")
+	}
 	c.renderPage("loginlink.html", J{
 		"link_ok":    true,
 		"link_error": false,
@@ -512,10 +538,12 @@ func registerTokenRoutes() {
 				"Invalid name (64 characters at most, no control character)."))
 			return
 		}
+		// days = 0 : lien sans expiration.
+		// days = 0: link that never expires.
 		days := intv(data, "days", loginLinkDefaultDays)
-		if days < 1 || days > loginLinkMaxDays {
-			c.Fail(http.StatusBadRequest, c.M(fmt.Sprintf("Validité : 1 à %d jours.", loginLinkMaxDays),
-				fmt.Sprintf("Validity: 1 to %d days.", loginLinkMaxDays)))
+		if days < 0 {
+			c.Fail(http.StatusBadRequest, c.M("Validité : 0 (sans expiration) ou un nombre de jours positif.",
+				"Validity: 0 (never expires) or a positive number of days."))
 			return
 		}
 		uid := str(u, "id", ownerID)
@@ -527,7 +555,7 @@ func registerTokenRoutes() {
 		id, secret, raw := newTokenFor(loginLinksKind)
 		rec := map[string]any{"uid": uid, "name": name, "hash": tokenDigest(secret),
 			"created": nowISO(), "last_used": float64(0),
-			"expires": float64(time.Now().AddDate(0, 0, days).Unix())}
+			"expires": loginLinkExpiry(days)}
 		err := tokensUpdate(loginLinksKey, func(tokens map[string]any) {
 			pruneLoginLinks(tokens)
 			tokens[id] = rec
@@ -538,6 +566,42 @@ func registerTokenRoutes() {
 		}
 		c.JSON(J{"ok": true, "url": c.externalURL(loginLinkPath + raw), "link": tokenView(loginLinksKind, id, rec),
 			"msg": c.M("Lien de connexion créé", "Sign-in link created")})
+	}))
+
+	route("PATCH /api/me/login-links/{lid}", "api_me_login_links_update", loginRequired(func(c *Ctx) {
+		if !c.sessionOnly() {
+			return
+		}
+		u := c.currentUser()
+		id := c.Param("lid")
+		rec, ok := mapv(cfg(), loginLinksKey)[id].(map[string]any)
+		if !ok || str(rec, "uid", "") != str(u, "id", ownerID) {
+			c.Fail(http.StatusNotFound, c.M("Lien de connexion inconnu.", "Unknown sign-in link."))
+			return
+		}
+		data := c.Body()
+		if !c.confirmPassword(u, data) {
+			return
+		}
+		// days = 0 : lien sans expiration.
+		// days = 0: link that never expires.
+		days := intv(data, "days", loginLinkDefaultDays)
+		if days < 0 {
+			c.Fail(http.StatusBadRequest, c.M("Validité : 0 (sans expiration) ou un nombre de jours positif.",
+				"Validity: 0 (never expires) or a positive number of days."))
+			return
+		}
+		updated := map[string]any{}
+		for k, v := range rec {
+			updated[k] = v
+		}
+		updated["expires"] = loginLinkExpiry(days)
+		if err := tokensUpdate(loginLinksKey, func(tokens map[string]any) { tokens[id] = updated }); err != nil {
+			c.Fail(http.StatusInternalServerError, err.Error())
+			return
+		}
+		c.JSON(J{"ok": true, "link": tokenView(loginLinksKind, id, updated),
+			"msg": c.M("Expiration du lien modifiée", "Sign-in link expiry updated")})
 	}))
 
 	route("DELETE /api/me/login-links/{lid}", "api_me_login_links_delete", loginRequired(func(c *Ctx) {

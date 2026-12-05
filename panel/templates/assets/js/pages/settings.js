@@ -405,8 +405,67 @@ function loginLinksCard() {
         h('span', null, h('small', null, t('settings.account.loginLinksExpires')), h('span', null, when(l.expires))),
         h('span', null, h('small', null, t('settings.account.lastSeen')), h('span', null, when(l.last_used)))),
       h('div', { class: 'row-actions' },
+        button('', { variant: 'ghost', size: 'sm', iconName: 'edit', title: t('common.edit'),
+          onClick: () => edit(l) }),
         button('', { variant: 'ghost-danger', size: 'sm', iconName: 'trash', title: t('settings.account.revoke'),
           onClick: () => revoke(l) }))))));
+  }
+
+  /** Champs d'expiration : nombre de jours, ou lien permanent. */
+  function expiryFields(initialDays, never) {
+    const days = input({ value: initialDays, inputmode: 'numeric', mono: true });
+    const permanent = switchRow({ label: t('settings.account.loginLinksNever'), checked: never });
+    const daysField = field({ label: t('settings.account.loginLinksDays'), hint: t('settings.account.loginLinksDaysHint'), control: days });
+    const sync = () => {
+      days.disabled = permanent.input.checked;
+      if (days.disabled) setFieldError(days, '');
+    };
+    permanent.input.addEventListener('change', sync);
+    sync();
+    const value = () => (permanent.input.checked ? 0 : Number(days.value));
+    return {
+      days, node: h('div', null, daysField, permanent), value,
+      valid: () => permanent.input.checked
+        || (days.value.trim() !== '' && Number.isInteger(value()) && value() >= 1),
+    };
+  }
+
+  async function edit(l) {
+    const remaining = l.expires ? Math.max(1, Math.ceil((l.expires - Date.now() / 1000) / 86400)) : 30;
+    const res = await openDialog({
+      title: t('settings.account.loginLinksEditTitle'),
+      description: t('settings.account.loginLinksEditDesc'),
+      size: 'sm',
+      build: ({ close }) => {
+        const exp = expiryFields(remaining, !l.expires);
+        const pw = secretInput({ autocomplete: 'current-password' });
+        const go = button(t('common.save'), { variant: 'primary', type: 'submit', form: 'login-link-edit-form' });
+        async function submit(e) {
+          e.preventDefault();
+          const daysOk = exp.valid();
+          setFieldError(exp.days, daysOk ? '' : t('settings.account.loginLinksDaysMin'));
+          setFieldError(pw.input, local && !pw.input.value ? t('validation.required') : '');
+          if (!daysOk || (local && !pw.input.value)) return;
+          await busy(go, async () => {
+            try {
+              const r = await api(`/api/me/login-links/${encodeURIComponent(l.id)}`, {
+                method: 'PATCH',
+                body: { days: exp.value(), current_password: pw.input.value || undefined },
+              });
+              if (!r.ok) { toastResult(r); return; }
+              close(r);
+            } catch (err) { toastError(err); }
+          });
+        }
+        return {
+          body: [h('form', { id: 'login-link-edit-form', class: 'form-stack', onSubmit: submit, novalidate: true },
+            exp.node,
+            field({ label: t('settings.account.current'), control: pw }))],
+          foot: [button(t('common.cancel'), { onClick: () => close(undefined) }), go],
+        };
+      },
+    }).result;
+    if (res?.ok) load();
   }
 
   async function add() {
@@ -416,21 +475,20 @@ function loginLinksCard() {
       size: 'sm',
       build: ({ close }) => {
         const name = input({ maxLength: 64, placeholder: t('settings.account.loginLinksNamePlaceholder') });
-        const days = input({ value: 30, inputmode: 'numeric', mono: true });
+        const exp = expiryFields(30, false);
         const pw = secretInput({ autocomplete: 'current-password' });
         const go = button(t('settings.account.loginLinksAdd'), { variant: 'primary', type: 'submit', form: 'login-link-form' });
         async function submit(e) {
           e.preventDefault();
-          const d = Number(days.value);
-          const daysOk = Number.isInteger(d) && d >= 1 && d <= 365;
-          setFieldError(days, daysOk ? '' : t('settings.account.loginLinksDaysMin'));
+          const daysOk = exp.valid();
+          setFieldError(exp.days, daysOk ? '' : t('settings.account.loginLinksDaysMin'));
           setFieldError(pw.input, local && !pw.input.value ? t('validation.required') : '');
           if (!daysOk || (local && !pw.input.value)) return;
           await busy(go, async () => {
             try {
               const r = await api('/api/me/login-links', {
                 method: 'POST',
-                body: { name: name.value.trim(), days: d, current_password: pw.input.value || undefined },
+                body: { name: name.value.trim(), days: exp.value(), current_password: pw.input.value || undefined },
               });
               if (!r.ok) { toastResult(r); return; }
               close(r);
@@ -440,7 +498,7 @@ function loginLinksCard() {
         return {
           body: [h('form', { id: 'login-link-form', class: 'form-stack', onSubmit: submit, novalidate: true },
             field({ label: t('settings.account.loginLinksName'), hint: t('settings.account.loginLinksNameHint'), optional: true, control: name }),
-            field({ label: t('settings.account.loginLinksDays'), hint: t('settings.account.loginLinksDaysHint'), control: days }),
+            exp.node,
             field({ label: t('settings.account.current'), control: pw }))],
           foot: [button(t('common.cancel'), { onClick: () => close(undefined) }), go],
         };
