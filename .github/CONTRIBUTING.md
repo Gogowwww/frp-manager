@@ -43,8 +43,14 @@ directly). The live demo is built from `panel/templates/`.
 ## Before opening a pull request
 
 ```bash
-go vet ./... && go test ./... && gofmt -l .
+sh packaging/check-local.sh
 ```
+
+It runs what the continuous integration runs: `gofmt`, `go vet`, the panel
+and tools tests (when the private repository's `tools/` are present), the
+interface test (`panel/toml.test.mjs`), `govulncheck` and the shell syntax
+checks. The POSIX permission tests (0600 files) only run on
+Linux, so they are skipped on Windows; CI runs them.
 
 - One pull request = one topic. Describe the problem it solves and how you
   tested it (install script, Docker, or both).

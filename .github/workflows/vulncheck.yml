@@ -1,0 +1,153 @@
+# GitHub Actions : recherche des vulnérabilités connues des dépendances Go
+# (govulncheck), en plus du contrôle déjà fait par ci.yml à chaque push et pull
+# request. La passe quotidienne signale une faille publiée entre deux commits,
+# sans attendre le prochain push ; sur une pull request, le rapport est publié
+# dans Code scanning et la passe échoue comme dans ci.yml.
+# GitHub Actions: known vulnerabilities in Go dependencies (govulncheck), in
+# addition to the check already run by ci.yml on every push and pull request.
+# The daily run reports a vulnerability published between two commits, without
+# waiting for the next push; on a pull request the report is uploaded to Code
+# scanning and the run fails as in ci.yml.
+#
+# govulncheck n'analyse que les failles atteignables depuis le code (analyse
+# des appels) : une dépendance vulnérable mais jamais appelée ne fait pas
+# échouer la passe.
+# govulncheck only reports vulnerabilities reachable from the code (call
+# analysis): a vulnerable but never called dependency does not fail the run.
+#
+# Le rapport part en SARIF dans Code scanning (onglet Security → Code scanning
+# alerts), sur les pull requests du dépôt comme à chaque passe sur main. Une PR
+# venue d'un fork (ou de Dependabot) reçoit un jeton en lecture seule : son
+# rapport est ignoré, seul l'échec de la passe est signalé.
+# The report is uploaded as SARIF to Code scanning (Security tab → Code
+# scanning alerts), on the repository's pull requests as on every run on main.
+# A pull request from a fork (or from Dependabot) gets a read-only token: its
+# report is skipped, only the failing run is reported.
+#
+# Une issue est ouverte quand la passe planifiée ou manuelle échoue : une seule
+# issue ouverte à la fois, étiquetée « security », mise à jour par un
+# commentaire seulement si la liste des failles change (marqueur « ids » dans
+# le corps de l'issue). Les pull requests n'ouvrent pas d'issue : l'échec de la
+# passe suffit.
+# An issue is opened when the scheduled or manual run fails: a single open
+# issue at a time, labelled "security", updated with a comment only when the set
+# of vulnerabilities changes (an "ids" marker in the issue body). Pull requests
+# do not open an issue: the failing run is enough.
+#
+# La version de l'outil est épinglée, comme dans ci.yml.
+# The tool version is pinned, as in ci.yml.
+
+name: Vulnérabilités
+
+on:
+  pull_request:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write # rapport SARIF / SARIF report
+      issues: write # issue en cas d'échec / issue on failure
+    steps:
+      # Action épinglée par SHA (contrôle de Plumber) / Action pinned by SHA (Plumber check)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.26.11" # version épinglée (correctifs stdlib) / pinned version (stdlib fixes)
+      # Deux formats : le texte (corps de l'issue, codes GO-…) et le SARIF
+      # (Code scanning). Le code de sortie est conservé sans faire échouer
+      # l'étape, pour que l'envoi et l'issue aient toujours lieu.
+      # Two formats: text (issue body, GO-… ids) and SARIF (Code scanning).
+      # The exit code is kept without failing the step, so the upload and the
+      # issue always happen.
+      - name: govulncheck (texte et SARIF)
+        id: scan
+        run: |
+          set +e
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./... > govulncheck.txt 2>&1
+          code=$?
+          cat govulncheck.txt
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -format sarif ./... > govulncheck.sarif 2>/dev/null
+          if grep -q '"runs"' govulncheck.sarif; then
+            echo "sarif=1" >> "$GITHUB_OUTPUT"
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+      # Action épinglée par SHA (contrôle de Plumber) / Action pinned by SHA (Plumber check)
+      # Une PR venue d'un fork ou de Dependabot n'a pas le droit d'écrire dans
+      # Code scanning (jeton en lecture seule) : son rapport est ignoré.
+      # A pull request from a fork or Dependabot cannot write to Code scanning
+      # (read-only token): its report is skipped.
+      - name: Rapport SARIF (onglet Security)
+        if: >-
+          steps.scan.outputs.sarif == '1' &&
+          (github.event_name != 'pull_request' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+          github.actor != 'dependabot[bot]'))
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: govulncheck.sarif
+          category: govulncheck
+      # Une PR n'ouvre pas d'issue : son échec suffit à la bloquer.
+      # A pull request does not open an issue: its failure is enough to block it.
+      - name: Ouvrir ou mettre à jour l'issue
+        if: always() && github.event_name != 'pull_request' && steps.scan.outputs.code != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODE: ${{ steps.scan.outputs.code }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          title="Vulnérabilités connues des dépendances Go"
+          label=security
+          # Créé au premier passage ; « existe déjà » n'est pas une erreur.
+          # Created on the first run; "already exists" is not an error.
+          gh label create "$label" --color B60205 \
+            --description "Failles connues des dépendances Go / Known Go dependency vulnerabilities" \
+            >/dev/null 2>&1 || true
+          if [ "$CODE" = "3" ]; then
+            intro_fr="La passe a trouvé au moins une faille atteignable depuis le code (code de sortie 3)."
+            intro_en="The run found at least one vulnerability reachable from the code (exit code 3)."
+          else
+            intro_fr="La passe n'a pas pu aboutir (code de sortie $CODE)."
+            intro_en="The run could not complete (exit code $CODE)."
+          fi
+          ids=$(grep -oE 'GO-[0-9]{4}-[0-9]+' govulncheck.txt | sort -u | paste -sd, - || true)
+          [ -n "$ids" ] || ids="inconnues"
+          {
+            printf '%s\n\n%s\n\n' "$intro_fr" "$intro_en"
+            printf -- '- Exécution / Run: %s\n' "$RUN_URL"
+            printf -- '- Rapport / Report: Security → Code scanning, catégorie `govulncheck`\n\n'
+            printf 'Mettre à jour Go ou les modules concernés, puis relancer la passe (Actions → « Vulnérabilités » → Run workflow).\n\n'
+            printf 'Update Go or the affected modules, then rerun the pass (Actions → "Vulnerabilities" → Run workflow).\n\n'
+            printf '### Sortie de govulncheck / govulncheck output\n\n```text\n'
+            head -n 80 govulncheck.txt
+            printf '```\n\n<!-- ids: %s -->\n' "$ids"
+          } > issue.md
+          existing=$(gh issue list --state open --limit 200 --json number,title \
+            --jq '.[] | select(.title == "'"$title"'") | .number' | head -n 1)
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --add-label "$label"
+            previous=$(gh issue view "$existing" --json body --jq .body \
+              | grep -o '<!-- ids: [^>]* -->' | tail -n 1 || true)
+            if [ "$previous" = "<!-- ids: $ids -->" ]; then
+              echo "Issue #$existing déjà ouverte pour ces failles / already open for these vulnerabilities"
+              exit 0
+            fi
+            gh issue comment "$existing" --body-file issue.md
+          else
+            gh issue create --title "$title" --body-file issue.md --label "$label"
+          fi
+      - name: Échec de la passe
+        if: always() && steps.scan.outputs.code != '0'
+        run: |
+          echo "govulncheck : code de sortie ${{ steps.scan.outputs.code }}"
+          exit 1
