@@ -128,6 +128,26 @@ func parseFrpConfig(content string) (map[string]any, error) {
 	return conf, err
 }
 
+// frpConfigType : type d'instance que décrit une config, "" si elle ne permet
+// pas de trancher (includes, fichier vide, serveur sans bindPort…).
+// frpConfigType: instance type a config describes, "" when it does not settle
+// it (includes, empty file, server without bindPort…).
+func frpConfigType(content string) string {
+	conf, err := parseFrpConfig(strings.TrimPrefix(content, "\uFEFF"))
+	if err != nil {
+		return ""
+	}
+	_, bind := conf["bindPort"]
+	client := str(conf, "serverAddr", "") != "" || len(listv(conf, "proxies")) > 0 || len(listv(conf, "visitors")) > 0
+	switch {
+	case bind && !client:
+		return "frps"
+	case client && !bind:
+		return "frpc"
+	}
+	return ""
+}
+
 // tomlLookup : valeur d'une clé à points (« webServer.port »), nil si absente.
 // tomlLookup: value of a dotted key ("webServer.port"), nil if missing.
 func tomlLookup(m map[string]any, key string) any {
@@ -652,6 +672,29 @@ func (l Lang) copyInstanceConfig(bin, srcID, src, id string, used map[int]bool) 
 	return out, nil
 }
 
+// importInstanceConfig : config importée gardée telle quelle, avec son propre
+// journal et des ports d'écoute libres quand ceux du fichier sont déjà pris ;
+// serveur, jeton et tunnels ne changent pas.
+// importInstanceConfig: imported config kept as is, with its own log and free
+// listening ports when the file's ones are already taken; server, token and
+// tunnels do not change.
+func (l Lang) importInstanceConfig(bin, id, content string, used map[int]bool) (string, error) {
+	content = strings.TrimPrefix(content, "\uFEFF")
+	// Table log en ligne (log = { … }) : la clé à points la casserait, le
+	// journal du fichier est gardé.
+	// Inline log table (log = { … }): the dotted key would break it, the file's
+	// log is kept.
+	withLog := setTOMLKey(content, "log.to", tomlString(instanceLogPath(id)))
+	if _, err := parseFrpConfig(withLog); err == nil {
+		content = withLog
+	}
+	out, err := l.rewriteListenPorts(content, bin, used, false)
+	if err != nil {
+		return "", errors.New(l.M("Import impossible : "+err.Error(), "Cannot import: "+err.Error()))
+	}
+	return out, nil
+}
+
 // ── Création ────────────────────────────────────────────────────────────────
 
 // configWithStem : config existante nommée id (n'importe quelle extension),
@@ -813,8 +856,7 @@ func (l Lang) configConflicts(conf, bin string) ([]string, bool) {
 		return append(out, l.M("fichier illisible : "+err.Error(), "unreadable file: "+err.Error())), false
 	}
 	content := string(b)
-	mine, err := parseFrpConfig(content)
-	if err != nil {
+	if _, err := parseFrpConfig(content); err != nil {
 		return append(out, l.M("TOML invalide : "+tomlErrorText(err), "invalid TOML: "+tomlErrorText(err))), false
 	}
 	fixable := false
@@ -842,33 +884,7 @@ func (l Lang) configConflicts(conf, bin string) ([]string, bool) {
 		}
 	}
 	if bin == "frpc" {
-		// Mêmes noms de tunnels vers le même serveur : frps refuse le second
-		// Same tunnel names to the same server: frps rejects the second one
-		names := proxyNames(mine)
-		for _, other := range others {
-			if other == conf || confs[other] != "frpc" {
-				continue
-			}
-			ob, err := os.ReadFile(other)
-			if err != nil {
-				continue
-			}
-			oc, err := parseFrpConfig(string(ob))
-			if err != nil || str(oc, "serverAddr", "") != str(mine, "serverAddr", "") || tomlInt(oc["serverPort"]) != tomlInt(mine["serverPort"]) {
-				continue
-			}
-			var shared []string
-			for _, n := range sortedKeys(proxyNames(oc)) {
-				if names[n] {
-					shared = append(shared, n)
-				}
-			}
-			if len(shared) > 0 {
-				list := strings.Join(shared, ", ")
-				out = append(out, l.M("tunnels déjà déclarés par "+filepath.Base(other)+" vers le même serveur : "+list,
-					"tunnels already declared by "+filepath.Base(other)+" to the same server: "+list))
-			}
-		}
+		out = append(out, l.proxyNameConflicts(conf, content)...)
 	}
 	return out, fixable
 }
@@ -883,6 +899,134 @@ func proxyNames(conf map[string]any) map[string]bool {
 		}
 	}
 	return names
+}
+
+// proxyNameConflicts : noms de tunnels de content déjà déclarés par une autre
+// config frpc vers le même serveur et sous le même identifiant ; frps refuse le
+// second client. → un message par fichier en conflit.
+// proxyNameConflicts: tunnel names of content already declared by another frpc
+// config to the same server and under the same user identifier; frps rejects
+// the second client. → one message per conflicting file.
+func (l Lang) proxyNameConflicts(except, content string) []string {
+	conf, err := parseFrpConfig(strings.TrimPrefix(content, "\uFEFF"))
+	if err != nil {
+		return nil
+	}
+	names := proxyNames(conf)
+	server := str(conf, "serverAddr", "")
+	if len(names) == 0 || server == "" {
+		return nil
+	}
+	port, user := tomlInt(conf["serverPort"]), str(conf, "user", "")
+	if port == 0 {
+		port = 7000
+	}
+	out := []string{}
+	confs := localConfigs()
+	for _, other := range sortedKeys(confs) {
+		if other == except || confs[other] != "frpc" {
+			continue
+		}
+		b, err := os.ReadFile(other)
+		if err != nil {
+			continue
+		}
+		oc, err := parseFrpConfig(string(b))
+		if err != nil || str(oc, "serverAddr", "") != server || str(oc, "user", "") != user {
+			continue
+		}
+		oport := tomlInt(oc["serverPort"])
+		if oport == 0 {
+			oport = 7000
+		}
+		if oport != port {
+			continue
+		}
+		var shared []string
+		for _, n := range sortedKeys(proxyNames(oc)) {
+			if names[n] {
+				shared = append(shared, n)
+			}
+		}
+		if len(shared) > 0 {
+			out = append(out, l.M("tunnels déjà déclarés par "+filepath.Base(other)+" vers le même serveur : "+strings.Join(shared, ", "),
+				"tunnels already declared by "+filepath.Base(other)+" to the same server: "+strings.Join(shared, ", ")))
+		}
+	}
+	return out
+}
+
+// importInfo : aperçu d'une config importée (type, serveur, tunnels) et noms de
+// tunnels déjà déclarés par un autre frpc vers le même serveur.
+// importInfo: preview of an imported config (type, server, tunnels) and tunnel
+// names already declared by another frpc to the same server.
+func (l Lang) importInfo(content string) J {
+	content = strings.TrimPrefix(content, "\uFEFF")
+	conf, err := parseFrpConfig(content)
+	if err != nil {
+		return J{"valid": false, "type": "", "server": "", "tunnels": []string{}, "visitors": 0, "conflicts": []string{}}
+	}
+	typ, server := frpConfigType(content), ""
+	switch typ {
+	case "frpc":
+		if addr := str(conf, "serverAddr", ""); addr != "" {
+			port := tomlInt(conf["serverPort"])
+			if port == 0 {
+				port = 7000
+			}
+			server = net.JoinHostPort(addr, strconv.Itoa(port))
+		}
+	case "frps":
+		port := tomlInt(conf["bindPort"])
+		if port == 0 {
+			port = 7000
+		}
+		addr := str(conf, "bindAddr", "")
+		if addr == "" {
+			addr = "0.0.0.0"
+		}
+		server = net.JoinHostPort(addr, strconv.Itoa(port))
+	}
+	tunnels := []string{}
+	for _, v := range listv(conf, "proxies") {
+		m, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, kind := str(m, "name", ""), str(m, "type", "tcp")
+		detail := kind
+		switch kind {
+		case "tcp", "udp":
+			detail += " " + str(m, "localPort", "?")
+			if remote := str(m, "remotePort", ""); remote != "" {
+				detail += " → " + remote
+			}
+		case "http", "https":
+			var hosts []string
+			for _, d := range listv(m, "customDomains") {
+				if s := pyStr(d); s != "" {
+					hosts = append(hosts, s)
+				}
+			}
+			if len(hosts) == 0 {
+				if sub := str(m, "subdomain", ""); sub != "" {
+					hosts = append(hosts, sub)
+				}
+			}
+			if len(hosts) > 0 {
+				detail += " " + strings.Join(hosts, ", ")
+			}
+		}
+		if name != "" {
+			detail = name + ": " + detail
+		}
+		tunnels = append(tunnels, detail)
+	}
+	return J{
+		"valid": true, "type": typ, "server": server, "tunnels": tunnels,
+		"visitors":  len(listv(conf, "visitors")),
+		"conflicts": l.proxyNameConflicts("", content),
+	}
 }
 
 // fixInstanceConfig : journal propre si le sien est partagé, port libre pour
@@ -905,6 +1049,20 @@ func (l Lang) fixInstanceConfig(bin, id, conf, content string) (string, error) {
 }
 
 func init() {
+	// Aperçu avant import : type, serveur, tunnels et conflits, sans rien écrire
+	// Preview before import: type, server, tunnels and conflicts, writing nothing
+	route("POST /api/instance/import-check", "api_instance_import_check", perm(P("instances.create"), func(c *Ctx) {
+		content, _ := c.Body()["content"].(string)
+		if strings.TrimSpace(content) == "" || len(content) > configMaxBytes {
+			c.Fail(http.StatusBadRequest, c.M("Configuration importée invalide ou trop volumineuse.", "Invalid or oversized imported configuration."))
+			return
+		}
+		detectFrp(false)
+		info := c.Lang.importInfo(content)
+		info["ok"] = true
+		c.JSON(info, http.StatusOK)
+	}))
+
 	// Nouvelle instance : nom choisi (suffixe), config par défaut ou copiée
 	// New instance: chosen name (suffix), default or copied config
 	route("POST /api/instance/create", "api_instance_create", perm(P("instances.create"), func(c *Ctx) {
@@ -938,7 +1096,19 @@ func init() {
 		used := usedFrpPorts("")
 		var content string
 		var err error
-		if src := str(data, "copy_from", ""); src != "" {
+		if raw, given := data["content"]; given {
+			imported, _ := raw.(string)
+			if strings.TrimSpace(imported) == "" {
+				c.Fail(http.StatusBadRequest, c.M("Configuration importée invalide ou vide.", "Invalid or empty imported configuration."))
+				return
+			}
+			if other := frpConfigType(imported); other != "" && other != bin {
+				c.Fail(http.StatusBadRequest, c.M("Ce fichier est une configuration "+other+" : choisissez le type "+other+".",
+					"This file is a "+other+" configuration: choose the "+other+" type."))
+				return
+			}
+			content, err = c.Lang.importInstanceConfig(bin, id, imported, used)
+		} else if src := str(data, "copy_from", ""); src != "" {
 			inst := getInstance(src)
 			if inst == nil || inst.Type != bin || inst.Source == "docker" || !instanceAllowed(c.currentUser(), src) {
 				c.Fail(http.StatusBadRequest, c.M("Instance à copier inconnue : "+src, "Unknown instance to copy: "+src))

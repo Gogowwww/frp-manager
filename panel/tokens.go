@@ -35,6 +35,8 @@ const (
 	tokensMax = 20
 
 	loginLinkDefaultDays = 30
+	loginLinkMaxDays     = 365
+	loginLinkNeverMax    = 1 // liens sans expiration par compte / never-expiring links per account
 
 	// loginLinkCookie : preuve que la page de confirmation a bien été ouverte
 	// dans ce navigateur. Sans elle, un autre site pourrait poster le lien d'un
@@ -59,6 +61,12 @@ const (
 )
 
 var tokenIDRe = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
+// loginLinksMu : sérialise la vérification du quota et l'écriture, pour qu'un
+// double envoi simultané ne crée pas deux liens permanents.
+// loginLinksMu: serializes the quota check and the write, so a simultaneous
+// double submit does not create two permanent links.
+var loginLinksMu sync.Mutex
 
 // tokenKind : où les jetons de ce genre vivent et ce qui les distingue dans une
 // URL ou un en-tête.
@@ -200,10 +208,10 @@ func touchToken(k tokenKind, id string) {
 
 // loginLinkExpiry : date d'expiration d'un lien ; 0 pour un lien sans
 // expiration. Les valeurs positives sont bornées très loin dans le futur pour
-// que le calcul ne déborde pas (et non pour limiter la durée choisie).
+// que le calcul ne déborde pas (la durée, elle, est plafonnée à l'enregistrement).
 // loginLinkExpiry: a link's expiry date; 0 for a link that never expires.
 // Positive values are clamped very far in the future so the computation cannot
-// overflow (not to cap the chosen duration).
+// overflow (the duration itself is capped when the link is saved).
 func loginLinkExpiry(days int) float64 {
 	if days <= 0 {
 		return 0
@@ -213,6 +221,48 @@ func loginLinkExpiry(days int) float64 {
 		days = maxDays
 	}
 	return float64(time.Now().AddDate(0, 0, days).Unix())
+}
+
+// permanentLoginLinks : liens sans expiration d'un compte, hors except.
+// permanentLoginLinks: an account's never-expiring links, except one.
+func permanentLoginLinks(uid, except string) int {
+	n := 0
+	for id, v := range mapv(cfg(), loginLinksKey) {
+		rec, ok := v.(map[string]any)
+		if !ok || id == except || str(rec, "uid", "") != uid {
+			continue
+		}
+		if num(rec, "expires", 0) == 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// loginLinkValidity : durée demandée, ou lien permanent explicitement confirmé.
+// Un lien permanent vaut un mot de passe : il faut le demander (never_expires)
+// et il est limité à un par compte.
+// loginLinkValidity: requested duration, or explicitly confirmed permanent link.
+// A permanent link is worth a password: it must be requested (never_expires) and
+// is limited to one per account.
+func (l Lang) loginLinkValidity(data map[string]any, uid, except string) (int, bool, string) {
+	days := intv(data, "days", loginLinkDefaultDays)
+	if days == 0 {
+		if !truthy(data["never_expires"]) {
+			return 0, false, l.M("Pour un lien sans expiration, confirmez-le explicitement.",
+				"For a link that never expires, confirm it explicitly.")
+		}
+		if permanentLoginLinks(uid, except) >= loginLinkNeverMax {
+			return 0, false, l.M("Un seul lien sans expiration par compte : révoquez l'ancien, ou choisissez une durée.",
+				"One link that never expires per account: revoke the old one, or choose a duration.")
+		}
+		return 0, true, ""
+	}
+	if days < 1 || days > loginLinkMaxDays {
+		return 0, false, l.M(fmt.Sprintf("Validité : 1 à %d jours, ou sans expiration avec confirmation.", loginLinkMaxDays),
+			fmt.Sprintf("Validity: 1 to %d days, or never with confirmation.", loginLinkMaxDays))
+	}
+	return days, false, ""
 }
 
 // pruneLoginLinks : retire les liens expirés au passage d'une écriture (les
@@ -538,15 +588,14 @@ func registerTokenRoutes() {
 				"Invalid name (64 characters at most, no control character)."))
 			return
 		}
-		// days = 0 : lien sans expiration.
-		// days = 0: link that never expires.
-		days := intv(data, "days", loginLinkDefaultDays)
-		if days < 0 {
-			c.Fail(http.StatusBadRequest, c.M("Validité : 0 (sans expiration) ou un nombre de jours positif.",
-				"Validity: 0 (never expires) or a positive number of days."))
+		uid := str(u, "id", ownerID)
+		loginLinksMu.Lock()
+		defer loginLinksMu.Unlock()
+		days, never, msg := c.Lang.loginLinkValidity(data, uid, "")
+		if msg != "" {
+			c.Fail(http.StatusBadRequest, msg)
 			return
 		}
-		uid := str(u, "id", ownerID)
 		if len(tokenViews(loginLinksKind, uid)) >= tokensMax {
 			c.Fail(http.StatusBadRequest, c.M(fmt.Sprintf("%d liens de connexion au plus par compte.", tokensMax),
 				fmt.Sprintf("%d sign-in links at most per account.", tokensMax)))
@@ -563,6 +612,10 @@ func registerTokenRoutes() {
 		if err != nil {
 			c.Fail(http.StatusInternalServerError, err.Error())
 			return
+		}
+		if never {
+			log.Printf("[INFO] %s", systemLang().M(fmt.Sprintf("Lien de connexion permanent créé pour %s (%s)", str(u, "username", ""), id),
+				fmt.Sprintf("Permanent sign-in link created for %s (%s)", str(u, "username", ""), id)))
 		}
 		c.JSON(J{"ok": true, "url": c.externalURL(loginLinkPath + raw), "link": tokenView(loginLinksKind, id, rec),
 			"msg": c.M("Lien de connexion créé", "Sign-in link created")})
@@ -583,12 +636,12 @@ func registerTokenRoutes() {
 		if !c.confirmPassword(u, data) {
 			return
 		}
-		// days = 0 : lien sans expiration.
-		// days = 0: link that never expires.
-		days := intv(data, "days", loginLinkDefaultDays)
-		if days < 0 {
-			c.Fail(http.StatusBadRequest, c.M("Validité : 0 (sans expiration) ou un nombre de jours positif.",
-				"Validity: 0 (never expires) or a positive number of days."))
+		uid := str(u, "id", ownerID)
+		loginLinksMu.Lock()
+		defer loginLinksMu.Unlock()
+		days, never, msg := c.Lang.loginLinkValidity(data, uid, id)
+		if msg != "" {
+			c.Fail(http.StatusBadRequest, msg)
 			return
 		}
 		updated := map[string]any{}
@@ -599,6 +652,10 @@ func registerTokenRoutes() {
 		if err := tokensUpdate(loginLinksKey, func(tokens map[string]any) { tokens[id] = updated }); err != nil {
 			c.Fail(http.StatusInternalServerError, err.Error())
 			return
+		}
+		if never {
+			log.Printf("[INFO] %s", systemLang().M(fmt.Sprintf("Lien de connexion permanent défini pour %s (%s)", str(u, "username", ""), id),
+				fmt.Sprintf("Permanent sign-in link set for %s (%s)", str(u, "username", ""), id)))
 		}
 		c.JSON(J{"ok": true, "link": tokenView(loginLinksKind, id, updated),
 			"msg": c.M("Expiration du lien modifiée", "Sign-in link expiry updated")})

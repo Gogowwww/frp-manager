@@ -400,6 +400,114 @@ func TestCreateInstanceSystemd(t *testing.T) {
 	}
 }
 
+// Import d'un fichier .toml complet : serveur, jeton et tunnels gardés, journal
+// propre et ports d'écoute en conflit déplacés ; fichier d'un autre type refusé.
+// Full .toml file import: server, token and tunnels kept, own log and
+// conflicting listening ports moved; file of the other type rejected.
+func TestCreateInstanceFromContent(t *testing.T) {
+	e, _ := systemdEnv(t)
+	existingInstances()
+	c := e.owner()
+
+	imported := "\uFEFFserverAddr = \"other.example.net\"\nserverPort = 7000\nauth.token = \"secret2\"\n\n[log]\nto = \"/var/log/frp/shared.log\"\n\n[webServer]\nport = 7400\n\n[[proxies]]\nname = \"web\"\ntype = \"tcp\"\nlocalPort = 8080\nremotePort = 18080\n\n[[proxies]]\nname = \"ssh\"\ntype = \"tcp\"\nlocalPort = 22\nremotePort = 18022\n"
+	expectCode(t, c.post("/api/instance/create", J{"type": "frpc", "name": "importe", "content": imported}), 200)
+	raw := string(must(os.ReadFile(filepath.Join(frpConfDir, "frpc-importe.toml"))))
+	if strings.HasPrefix(raw, "\uFEFF") {
+		t.Error("BOM gardé")
+	}
+	cli := must(parseFrpConfig(raw))
+	if str(cli, "serverAddr", "") != "other.example.net" || str(mapv(cli, "auth"), "token", "") != "secret2" ||
+		len(listv(cli, "proxies")) != 2 || logTo(raw) != instanceLogPath("frpc-importe") ||
+		tomlInt(mapv(cli, "webServer")["port"]) == 7400 {
+		t.Fatalf("frpc-importe : %v\n%s", cli, raw)
+	}
+
+	// frps : jeton du fichier gardé (les clients existants continuent de
+	// s'authentifier), ports en conflit déplacés
+	// frps: the file's token is kept (existing clients keep authenticating),
+	// conflicting ports moved
+	server := "bindPort = 7000\nkcpBindPort = 7000\nauth.token = \"keepme\"\n\n[webServer]\nport = 7500\n"
+	expectCode(t, c.post("/api/instance/create", J{"type": "frps", "name": "importe", "content": server}), 200)
+	srv := must(parseFrpConfig(string(must(os.ReadFile(filepath.Join(frpConfDir, "frps-importe.toml"))))))
+	bind := tomlInt(srv["bindPort"])
+	if bind == 7000 || tomlInt(srv["kcpBindPort"]) != bind || tomlInt(mapv(srv, "webServer")["port"]) == 7500 ||
+		str(mapv(srv, "auth"), "token", "") != "keepme" {
+		t.Fatalf("frps-importe : %v", srv)
+	}
+
+	// Fichier de l'autre type, TOML invalide, fichier vide : rien n'est écrit
+	// File of the other type, invalid TOML, empty file: nothing is written
+	for _, body := range []J{
+		{"type": "frpc", "name": "bad", "content": "bindPort = 7100\n"},
+		{"type": "frps", "name": "bad", "content": "serverAddr = \"x\"\n"},
+		{"type": "frpc", "name": "bad", "content": "serverAddr = \"x\n"},
+		{"type": "frpc", "name": "bad", "content": "  \n"},
+		{"type": "frpc", "name": "bad", "content": 5},
+	} {
+		expectCode(t, c.post("/api/instance/create", body), 400)
+	}
+	for _, name := range []string{"frpc-bad.toml", "frps-bad.toml"} {
+		if fileExists(filepath.Join(frpConfDir, name)) {
+			t.Errorf("%s écrit", name)
+		}
+	}
+}
+
+// Aperçu avant import : type, serveur, tunnels, et noms déjà déclarés par un
+// autre frpc vers le même serveur (même identifiant, port par défaut compris).
+// Preview before import: type, server, tunnels, and names already declared by
+// another frpc to the same server (same identifier, default port included).
+func TestImportCheck(t *testing.T) {
+	e, _ := systemdEnv(t)
+	existingInstances()
+	c := e.owner()
+
+	r := c.post("/api/instance/import-check", J{"content": testClientConf})
+	expectCode(t, r, 200)
+	d := r.json()
+	tunnels, conflicts := stringList(d["tunnels"]), stringList(d["conflicts"])
+	if d["type"] != "frpc" || d["server"] != "vps.example.net:7000" || intv(d, "visitors", -1) != 0 ||
+		len(tunnels) != 1 || tunnels[0] != "ssh: tcp 22 → 6000" || len(conflicts) != 1 ||
+		!strings.Contains(conflicts[0], "frpc.toml") || !strings.Contains(conflicts[0], "ssh") {
+		t.Fatalf("%v", d)
+	}
+
+	// serverPort absent : le port par défaut 7000 compte aussi
+	// serverPort missing: the default port 7000 also counts
+	noPort := "serverAddr = \"vps.example.net\"\n[[proxies]]\nname = \"ssh\"\ntype = \"tcp\"\nlocalPort = 22\nremotePort = 6000\n"
+	if got := stringList(c.post("/api/instance/import-check", J{"content": noPort}).json()["conflicts"]); len(got) != 1 {
+		t.Fatalf("port par défaut : %v", got)
+	}
+
+	// Autre serveur ou autre identifiant : aucun conflit
+	// Other server or other identifier: no conflict
+	for _, content := range []string{
+		strings.Replace(testClientConf, "vps.example.net", "other.example.net", 1),
+		strings.Replace(testClientConf, "serverAddr = \"vps.example.net\"", "serverAddr = \"vps.example.net\"\nuser = \"bob\"", 1),
+	} {
+		if got := stringList(c.post("/api/instance/import-check", J{"content": content}).json()["conflicts"]); len(got) != 0 {
+			t.Fatalf("conflit à tort : %v", got)
+		}
+	}
+
+	// Serveur : adresse d'écoute, sans tunnel
+	// Server: listening address, no tunnel
+	r = c.post("/api/instance/import-check", J{"content": "bindPort = 7100\n"})
+	expectCode(t, r, 200)
+	d = r.json()
+	if d["type"] != "frps" || d["server"] != "0.0.0.0:7100" || len(stringList(d["tunnels"])) != 0 {
+		t.Fatalf("frps : %v", d)
+	}
+
+	// TOML invalide : aperçu vide, pas d'erreur serveur
+	// Invalid TOML: empty preview, no server error
+	r = c.post("/api/instance/import-check", J{"content": "serverAddr = \"x\n"})
+	expectCode(t, r, 200)
+	if d = r.json(); d["valid"] != false || d["type"] != "" || len(stringList(d["tunnels"])) != 0 {
+		t.Fatalf("TOML invalide : %v", d)
+	}
+}
+
 func TestCreateInstancePermissions(t *testing.T) {
 	e, _ := systemdEnv(t)
 	existingInstances()

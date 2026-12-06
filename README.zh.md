@@ -37,7 +37,7 @@ sudo bash install.sh
 
 ## 功能
 
-- **仪表盘**：自动检测 frps/frpc 的 systemd 服务、二进制文件、配置和 Docker 容器；使用 Docker 时，也可以由面板自行启动 frps 和 frpc。支持启动、停止、重启、开机自启，通过 WebSocket 显示实时状态，设置昵称，一键重装已删除的 frps/frpc 服务。
+- **仪表盘**：自动检测 frps/frpc 的 systemd 服务、二进制文件、配置和 Docker 容器；使用 Docker 时，也可以由面板自行启动 frps 和 frpc。支持启动、停止、重启、开机自启，通过 WebSocket 显示实时状态，设置昵称，一键重装已删除的 frps/frpc 服务；可以从一个或多个完整的 TOML 文件新建 frps 或 frpc；导入前可预览服务器与端口，并在隧道名称已被同一服务器上的其他 frpc 使用时给出提示；每个实例的配置均可一键导出。
 - **端口（frpc）**：可读的列表（`vps.example.net:25565 → 127.0.0.1:25565`），以及针对 `tcp`、`udp`、`http`、`https`、`stcp`、`xtcp` 和访问者的向导式编辑器。支持 PROXY 协议、加密和压缩，同一端口同时用于 TCP 和 UDP，以及[端口范围](https://frp-manager.org/zh/docs/installation/)（`30000-30010`）。编辑器不处理的设置会保持不变。未指定编号的端口会由服务器分配公网端口；确认后，面板可以通过 frpc 的本地仪表盘显示它（参见 [SECURITY](.github/SECURITY.md)）。隧道可以暂停而不被删除。端口可以移动到另一个 frpc 实例，并显示防火墙、DNS 和访客检查清单。
 - **客户端（frps）**：查看谁连接到服务器、每个客户端托管哪些端口，从 frps 自带的仪表盘读取；面板可一键启用并生成随机密码，容器同样适用。地址旁显示每个客户端连接的往返延迟和 TCP 重传比例。
 - **防火墙（frps）**：按地址、网络或整个提供商（AS 号）设置仅允许或阻止规则，在内核中通过 nftables 于 Docker NAT 之前生效；实时显示被阻止的连接；可选社区列表。
@@ -88,7 +88,7 @@ frp 是通过 TOML 文件配置的单个二进制文件。手动运行没有问�
 - **OpenID Connect**：使用带 PKCE 的授权码流程、`state` 和 `nonce`；校验 ID 令牌的签发者、受众和有效期；账户按提供商和主体关联，或按提供商验证过的电子邮件关联。
 - **Web 加固**：每次更改都校验 CSRF 令牌，使用 HttpOnly / SameSite=Strict / Secure Cookie、Content-Security-Policy、X-Frame-Options 和 Referrer-Policy。
 - **系统加固**：不会用用户输入拼接 shell 命令；服务和容器名称使用白名单；配置限制在 frp 的目录内；安全解压归档。
-- **供应链**：frp 归档对照发布的 SHA-256 校验；面板更新对照发布的 SHA-256 以及独立 Ed25519 签名（对校验和文件签名，公钥内嵌于二进制）；第三方镜像（ghproxy、ghfast、gh-proxy）可以禁用，且没有校验和时绝不使用。
+- **供应链**：frp 归档对照发布的 SHA-256 校验；面板更新对照发布的 SHA-256 以及独立 Ed25519 签名（对校验和文件签名，公钥内嵌于二进制）；第三方镜像（ghproxy、ghfast、gh-proxy）可以禁用；当 github.com 无法访问时，只有在使用来自 github.com 或面板中固定的校验和时才使用镜像，绝不使用镜像本身提供的校验和。
 
 > **Docker 警告**：独立模式（`docker-compose.yml`）只添加 `NET_ADMIN` 能力，用于防火墙：控制面板的人可以修改机器的网络规则。不会挂载主机的任何内容，也没有 `privileged` 模式或 Docker socket。部署前请阅读[安装指南的 Docker 部分](https://frp-manager.org/zh/docs/installation/)。
 

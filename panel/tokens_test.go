@@ -215,12 +215,16 @@ func TestLoginLinkNoExpiry(t *testing.T) {
 	e := setup(t)
 	owner := e.owner()
 
-	// 0 : lien sans expiration, accepté et affiché comme tel.
-	r := owner.post("/api/me/login-links", J{"name": "Permanent", "days": 0, "current_password": testPassword})
+	// 0 sans confirmation explicite : refusé (pas de lien permanent par accident).
+	expectCode(t, owner.post("/api/me/login-links", J{"name": "Permanent", "days": 0, "current_password": testPassword}), http.StatusBadRequest)
+
+	// 0 avec never_expires : accepté et affiché comme tel.
+	r := owner.post("/api/me/login-links", J{"name": "Permanent", "days": 0, "never_expires": true, "current_password": testPassword})
 	expectCode(t, r, http.StatusOK)
 	if exp := r.json()["link"].(map[string]any)["expires"].(float64); exp != 0 {
 		t.Fatalf("expiration inattendue : %v", exp)
 	}
+	firstID := r.json()["link"].(map[string]any)["id"].(string)
 	tok := loginLinkToken(t, r.json()["url"].(string))
 
 	page := e.client().get("/login/link/" + tok)
@@ -238,19 +242,35 @@ func TestLoginLinkNoExpiry(t *testing.T) {
 	if links := owner.get("/api/me/login-links").json()["links"].([]any); len(links) != 1 {
 		t.Fatalf("%d liens", len(links))
 	}
+
+	// Un seul lien sans expiration par compte, à la création comme à la modification.
+	expectCode(t, owner.post("/api/me/login-links", J{"days": 0, "never_expires": true, "current_password": testPassword}), http.StatusBadRequest)
+	r = owner.post("/api/me/login-links", J{"name": "Portable", "days": 7, "current_password": testPassword})
+	expectCode(t, r, http.StatusOK)
+	secondID := r.json()["link"].(map[string]any)["id"].(string)
+	expectCode(t, owner.send("PATCH", "/api/me/login-links/"+secondID, J{"days": 0, "never_expires": true, "current_password": testPassword}), http.StatusBadRequest)
+
+	// Le lien permanent révoqué libère la place.
+	expectCode(t, owner.del("/api/me/login-links/"+firstID), http.StatusOK)
+	expectCode(t, owner.send("PATCH", "/api/me/login-links/"+secondID, J{"days": 0, "never_expires": true, "current_password": testPassword}), http.StatusOK)
+	if links := owner.get("/api/me/login-links").json()["links"].([]any); len(links) != 1 || links[0].(map[string]any)["expires"].(float64) != 0 {
+		t.Fatalf("liens après modification : %v", links)
+	}
 }
 
-func TestLoginLinkLongValidity(t *testing.T) {
+func TestLoginLinkValidity(t *testing.T) {
 	e := setup(t)
 	owner := e.owner()
 
-	// Plus de plafond à 365 jours ; une durée négative reste refusée.
-	r := owner.post("/api/me/login-links", J{"days": 9999, "current_password": testPassword})
+	// Durée finie : 1 à 365 jours ; 0 exige une confirmation explicite.
+	for _, days := range []int{-1, 0, 366, 9999} {
+		expectCode(t, owner.post("/api/me/login-links", J{"days": days, "current_password": testPassword}), http.StatusBadRequest)
+	}
+	r := owner.post("/api/me/login-links", J{"days": 365, "current_password": testPassword})
 	expectCode(t, r, http.StatusOK)
-	if exp := r.json()["link"].(map[string]any)["expires"].(float64); exp < float64(time.Now().AddDate(0, 0, 9998).Unix()) {
+	if exp := r.json()["link"].(map[string]any)["expires"].(float64); exp < float64(time.Now().AddDate(0, 0, 364).Unix()) {
 		t.Fatalf("expiration trop proche : %v", exp)
 	}
-	expectCode(t, owner.post("/api/me/login-links", J{"days": -1, "current_password": testPassword}), http.StatusBadRequest)
 	expectCode(t, owner.post("/api/me/login-links", J{"days": 1, "current_password": testPassword}), http.StatusOK)
 }
 
@@ -269,13 +289,16 @@ func TestLoginLinkExpiryUpdate(t *testing.T) {
 	expectCode(t, alice.send("PATCH", "/api/me/login-links/"+id, J{"days": 30, "current_password": otherPassword}), http.StatusNotFound)
 	expectCode(t, owner.send("PATCH", "/api/me/login-links/"+id, J{"days": 30, "current_password": "mauvais"}), http.StatusForbidden)
 
-	// Prolongation, puis lien permanent.
-	r = owner.send("PATCH", "/api/me/login-links/"+id, J{"days": 9999, "current_password": testPassword})
+	// Même plafond et même confirmation qu'à la création.
+	expectCode(t, owner.send("PATCH", "/api/me/login-links/"+id, J{"days": 9999, "current_password": testPassword}), http.StatusBadRequest)
+	expectCode(t, owner.send("PATCH", "/api/me/login-links/"+id, J{"days": 366, "current_password": testPassword}), http.StatusBadRequest)
+	r = owner.send("PATCH", "/api/me/login-links/"+id, J{"days": 365, "current_password": testPassword})
 	expectCode(t, r, http.StatusOK)
-	if exp := r.json()["link"].(map[string]any)["expires"].(float64); exp < float64(time.Now().AddDate(0, 0, 9998).Unix()) {
+	if exp := r.json()["link"].(map[string]any)["expires"].(float64); exp < float64(time.Now().AddDate(0, 0, 364).Unix()) {
 		t.Fatalf("expiration trop proche : %v", exp)
 	}
-	expectCode(t, owner.send("PATCH", "/api/me/login-links/"+id, J{"days": 0, "current_password": testPassword}), http.StatusOK)
+	expectCode(t, owner.send("PATCH", "/api/me/login-links/"+id, J{"days": 0, "current_password": testPassword}), http.StatusBadRequest)
+	expectCode(t, owner.send("PATCH", "/api/me/login-links/"+id, J{"days": 0, "never_expires": true, "current_password": testPassword}), http.StatusOK)
 	links := owner.get("/api/me/login-links").json()["links"].([]any)
 	if len(links) != 1 || links[0].(map[string]any)["expires"].(float64) != 0 {
 		t.Fatalf("liens après modification : %v", links)

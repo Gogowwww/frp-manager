@@ -155,7 +155,13 @@ if [[ ! -f "$BINARY" ]]; then
     BINARY="$TMP_DIR/frp-manager"
 fi
 
-mkdir -p "$INSTALL_DIR" "$LOG_DIR" "$STATE_DIR"
+# /etc/frp-manager doit exister avant le démarrage : l'unité le déclare dans
+# ReadWritePaths, ignoré quand le chemin manque, et ProtectSystem=full rend
+# /etc en lecture seule sur une installation neuve.
+# /etc/frp-manager must exist before the start: the unit lists it in
+# ReadWritePaths, ignored when the path is missing, and ProtectSystem=full
+# makes /etc read-only on a fresh install.
+mkdir -p "$INSTALL_DIR" "$LOG_DIR" "$STATE_DIR" /etc/frp-manager
 # Fichier voisin puis renommage : le panel en marche n'est jamais à moitié remplacé
 install -m 755 "$BINARY" "$INSTALL_DIR/frp-manager.new"
 mv -f "$INSTALL_DIR/frp-manager.new" "$INSTALL_DIR/frp-manager"

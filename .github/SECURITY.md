@@ -46,9 +46,11 @@ soon as possible. The report is credited in the release notes if you wish.
   resolving symlinks.
 - The supply chain: frp archives checked against the SHA-256 published with
   each fatedier/frp release; third-party mirrors (ghproxy, ghfast, gh-proxy)
-  can be disabled and are never used without a checksum; the panel update
-  checksums are checked against their detached Ed25519 signature, then the
-  binary against its SHA-256, with the public key embedded in the binary.
+  can be disabled and are never used without a trusted checksum — obtained
+  from github.com or pinned in Settings, never served by the mirror itself;
+  the panel update checksums are checked against their detached Ed25519
+  signature, then the binary against its SHA-256, with the public key embedded
+  in the binary.
 
 **What the panel does not protect**
 

@@ -1314,6 +1314,19 @@ export function mergeConnection(text, generated, touched) {
 
 // ── Tunnels ([[proxies]]) & visiteurs ([[visitors]]) ──────────────────────
 
+/** Type d'instance que décrit une config frp, '' si le contenu ne tranche pas
+ *  (includes, fichier vide, serveur sans bindPort…).
+ *  Instance type an frp config describes, '' when the content does not settle
+ *  it (includes, empty file, server without bindPort…). */
+export function configType(text) {
+  const { values, proxies, visitors } = parseToml(text);
+  const client = !!values.serverAddr || proxies.length > 0 || visitors.length > 0;
+  const bind = values.bindPort !== undefined && values.bindPort !== '';
+  if (bind && !client) return 'frps';
+  if (client && !bind) return 'frpc';
+  return '';
+}
+
 export const PROXY_TYPES = ['tcp', 'udp', 'http', 'https', 'stcp', 'xtcp'];
 export const VISITOR_TYPES = ['stcp', 'xtcp'];
 /** « TCP + UDP » : une entrée de la liste pour deux tunnels, nom-tcp et nom-udp,

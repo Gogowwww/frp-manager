@@ -35,6 +35,10 @@ const (
 	frpChecksumsFile   = "frp_sha256_checksums.txt" // joint à chaque release de fatedier/frp
 	downloadMaxBytes   = 100 << 20                  // archive frp : ~15 Mo
 	archiveMaxMembers  = 1000
+	// Sommes épinglées (Réglages) : fichier complet d'une release, plafonné.
+	// Pinned sums (Settings): a release's whole file, capped.
+	frpChecksumsMaxBytes = 64 << 10
+	frpChecksumsMaxLines = 500
 )
 
 // Taille décompressée maximale d'une archive frp (bombe de décompression)
@@ -90,7 +94,9 @@ var (
 	ghBlockedUntil float64
 )
 
-func httpGet(url string, timeout time.Duration, headers map[string]string) (*http.Response, error) {
+// httpGet : GET HTTP simple, remplaçable dans les tests.
+// httpGet: plain HTTP GET, replaceable in tests.
+var httpGet = func(url string, timeout time.Duration, headers map[string]string) (*http.Response, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -321,30 +327,70 @@ func parseChecksums(text string) map[string]string {
 	return sums
 }
 
-// fetchFrpChecksums : sommes SHA-256 de la release → (sommes, viennent de
-// github.com). Un miroir tiers seulement s'ils sont autorisés (vérification
-// alors affaiblie : le même intermédiaire pourrait fournir archive et somme).
-func fetchFrpChecksums(l Lang, tag string, logf func(string)) (map[string]string, bool) {
-	for _, url := range buildDownloadMirrors(tag, frpChecksumsFile) {
-		resp, err := httpGet(url, 30*time.Second, nil)
-		if err != nil {
+// pinnedFrpChecksums : sommes épinglées par l'administrateur (Réglages →
+// Téléchargements), au format du fichier frp_sha256_checksums.txt.
+// pinnedFrpChecksums: sums pinned by the administrator (Settings → Downloads),
+// in the frp_sha256_checksums.txt file format.
+func pinnedFrpChecksums() map[string]string {
+	text, _ := cfg()["frp_checksums"].(string)
+	return parseChecksums(text)
+}
+
+// normalizeFrpChecksums : texte saisi dans les Réglages → lignes « empreinte
+// nom » normalisées. Toute ligne non vide doit être au format sha256sum : une
+// faute de copie est signalée plutôt qu'ignorée en silence.
+// normalizeFrpChecksums: text entered in Settings → normalized “digest name”
+// lines. Every non-empty line must use the sha256sum format: a copy/paste
+// mistake is reported instead of silently ignored.
+func normalizeFrpChecksums(text string) (string, bool) {
+	if len(text) > frpChecksumsMaxBytes {
+		return "", false
+	}
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1_000_000))
-		resp.Body.Close()
-		if resp.StatusCode >= 400 {
-			continue
+		m := checksumLineRe.FindStringSubmatch(line)
+		if m == nil {
+			return "", false
 		}
-		if sums := parseChecksums(string(body)); len(sums) > 0 {
-			if isThirdParty(url) {
-				h := urlHost(url)
-				logf(l.M("[WARN] Sommes de contrôle obtenues via le miroir tiers "+h+" : vérification moins fiable",
-					"[WARN] Checksums obtained through the third-party mirror "+h+": weaker verification"))
-			}
-			return sums, !isThirdParty(url)
+		lines = append(lines, strings.ToLower(m[1])+"  "+m[2])
+		if len(lines) > frpChecksumsMaxLines {
+			return "", false
 		}
 	}
-	return map[string]string{}, false
+	return strings.Join(lines, "\n"), true
+}
+
+// fetchFrpChecksums : sommes SHA-256 de la release → {nom: empreinte}.
+// Seule une source de confiance compte : github.com (l'asset publié avec la
+// release) ou les sommes épinglées dans les Réglages. Un miroir tiers ne
+// fournit jamais la somme qui vérifie l'archive : il pourrait sinon modifier
+// les deux et l'installation ne verrait rien.
+// fetchFrpChecksums: SHA-256 sums of the release → {name: digest}.
+// Only a trusted source counts: github.com (the asset published with the
+// release) or the sums pinned in Settings. A third-party mirror never provides
+// the sum that verifies the archive: it could otherwise alter both and the
+// install would not notice.
+func fetchFrpChecksums(l Lang, tag string, logf func(string)) map[string]string {
+	url := strings.NewReplacer("{tag}", tag, "{filename}", frpChecksumsFile).Replace(frpReleaseDownload)
+	if resp, err := httpGet(url, 30*time.Second, nil); err == nil {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1_000_000))
+		resp.Body.Close()
+		if resp.StatusCode < 400 {
+			if sums := parseChecksums(string(body)); len(sums) > 0 {
+				return sums
+			}
+		}
+	}
+	if sums := pinnedFrpChecksums(); len(sums) > 0 {
+		logf(l.M("[INFO] Sommes de contrôle épinglées dans les Réglages utilisées (aucune obtenue depuis github.com)",
+			"[INFO] Using checksums pinned in Settings (none obtained from github.com)"))
+		return sums
+	}
+	return map[string]string{}
 }
 
 // downloadToTemp : fichier temporaire → (chemin, sha256). Taille plafonnée.
@@ -388,11 +434,11 @@ func frpArchive(version string) string {
 // downloadArchive : archive frp téléchargée ET vérifiée (SHA-256) → (chemin, nom).
 func downloadArchive(l Lang, version, tag string, logf func(string)) (string, string) {
 	filename := frpArchive(version)
-	sums, trusted := fetchFrpChecksums(l, tag, logf)
+	sums := fetchFrpChecksums(l, tag, logf)
 	expected := sums[filename]
 	if expected == "" {
-		logf(l.M("[WARN] Pas de somme de contrôle publiée pour "+filename+" : intégrité non vérifiable",
-			"[WARN] No published checksum for "+filename+": integrity cannot be verified"))
+		logf(l.M("[WARN] Aucune somme de contrôle publiée ou épinglée pour "+filename+" : seule l'archive de github.com peut être utilisée, sans vérification",
+			"[WARN] No published or pinned checksum for "+filename+": only github.com's archive can be used, without verification"))
 	}
 	if !mirrorsAllowed() {
 		logf(l.M("[INFO] Miroirs tiers désactivés : github.com uniquement", "[INFO] Third-party mirrors disabled: github.com only"))
@@ -400,8 +446,8 @@ func downloadArchive(l Lang, version, tag string, logf func(string)) (string, st
 	for _, url := range buildDownloadMirrors(tag, filename) {
 		source, third := urlHost(url), isThirdParty(url)
 		if third && expected == "" {
-			logf(l.M("[WARN] "+source+" ignoré : un miroir tiers n'est utilisé qu'avec une somme de contrôle",
-				"[WARN] "+source+" skipped: a third-party mirror is only used with a checksum"))
+			logf(l.M("[WARN] "+source+" ignoré : un miroir tiers n'est utilisé qu'avec une somme de contrôle de confiance (github.com ou épinglée)",
+				"[WARN] "+source+" skipped: a third-party mirror is only used with a trusted checksum (github.com or pinned)"))
 			continue
 		}
 		msg := l.M("[INFO] Tentative : "+source+" …", "[INFO] Trying "+source+"…")
@@ -421,15 +467,18 @@ func downloadArchive(l Lang, version, tag string, logf func(string)) (string, st
 			continue
 		}
 		if expected != "" {
-			msg := l.M("[OK] Téléchargé depuis "+source+", SHA-256 vérifiée", "[OK] Downloaded from "+source+", SHA-256 verified")
-			if !trusted {
-				msg += l.M(" (somme obtenue via un miroir tiers)", " (checksum obtained through a third-party mirror)")
-			}
-			logf(msg)
+			logf(l.M("[OK] Téléchargé depuis "+source+", SHA-256 vérifiée", "[OK] Downloaded from "+source+", SHA-256 verified"))
 		} else {
 			logf(l.M("[OK] Téléchargé depuis "+source+" (non vérifié)", "[OK] Downloaded from "+source+" (not verified)"))
 		}
 		return path, filename
+	}
+	if expected == "" {
+		logf(l.M("[ERROR] github.com n'a fourni ni archive ni somme de contrôle pour "+filename+" ; aucun miroir tiers n'est utilisé sans somme de contrôle de confiance. Collez la ligne correspondante de frp_sha256_checksums.txt dans Réglages → Téléchargements, ou réessayez quand GitHub répond.",
+			"[ERROR] github.com provided neither an archive nor a checksum for "+filename+"; no third-party mirror is used without a trusted checksum. Paste the matching frp_sha256_checksums.txt line in Settings → Downloads, or retry when GitHub responds."))
+	} else {
+		logf(l.M("[ERROR] Aucune source n'a fourni "+filename+" avec la somme attendue.",
+			"[ERROR] No source provided "+filename+" with the expected checksum."))
 	}
 	return "", filename
 }

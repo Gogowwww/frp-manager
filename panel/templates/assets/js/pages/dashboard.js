@@ -1,7 +1,7 @@
 // ── Tableau de bord : état et pilotage des services frp ───────────────────
 
 import { t } from '../i18n.js';
-import { api, post } from '../api.js';
+import { api, apiOk, post } from '../api.js';
 import {
   store, can, instanceIds, displayName, technicalLabel, statusOf, isDocker, detect, refreshStatus, loadNicknames,
 } from '../store.js';
@@ -36,6 +36,29 @@ function instanceIdOf(type, suffix) {
   return SUFFIX_RE.test(rest) ? `${type}-${rest}` : '';
 }
 
+/** Suffixe d'instance tiré du nom du fichier importé : frpc-maison.toml →
+ *  « maison », frpc.toml → « frpc », vps.toml → « vps ».
+ *  Instance suffix taken from the imported file name: frpc-home.toml →
+ *  "home", frpc.toml → "frpc", vps.toml → "vps". */
+function importSuffix(fileName, type) {
+  let stem = fileName.replace(/\.toml$/i, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+  if (stem === type) return type;
+  const other = type === 'frps' ? 'frpc' : 'frps';
+  stem = stem.replace(new RegExp(`^${type}-`), '').replace(new RegExp(`^${other}-`), '');
+  return stem;
+}
+
+/** Type détecté dans le contenu, sinon dans le nom du fichier (frps-…, frpc-…),
+ *  sinon ''. / Type detected in the content, otherwise in the file name
+ *  (frps-…, frpc-…), otherwise ''. */
+function importType(fileName, detected) {
+  if (detected) return detected;
+  const stem = fileName.toLowerCase();
+  if (stem.startsWith('frps')) return 'frps';
+  if (stem.startsWith('frpc')) return 'frpc';
+  return '';
+}
+
 export default {
   id: 'dashboard',
   title: () => t('nav.dashboard'),
@@ -58,11 +81,14 @@ export default {
     const newBtn = can('instances.create')
       ? button(t('dashboard.newInstance'), { iconName: 'plus', onClick: () => newInstance() })
       : null;
+    const importBtn = can('instances.create')
+      ? button(t('dashboard.importInstance'), { iconName: 'upload', onClick: () => newInstance(true) })
+      : null;
 
     // Un bouton par service frps/frpc absent (supprimé depuis le tableau de bord)
     const reinstallSlot = h('div', { style: { display: 'contents' } });
     view.append(h('div', { class: 'page' },
-      pageHeader({ title: t('dashboard.title'), description: t('dashboard.description'), iconName: 'dashboard', actions: [reinstallSlot, newBtn, detectBtn] }),
+      pageHeader({ title: t('dashboard.title'), description: t('dashboard.description'), iconName: 'dashboard', actions: [reinstallSlot, importBtn, newBtn, detectBtn] }),
       alerts,
       orphanSlot,
       h('section', null,
@@ -220,6 +246,7 @@ function serviceCard(iid) {
     // Chaque instance a sa page de configuration, frps comme frpc.
     // Each instance has its own configuration page, frps and frpc alike.
     if (can('config.read')) menuItems.push({ label: t('dashboard.editConfig'), icon: 'config', onSelect: () => navigate('instance', { iid }) });
+    if (can('config.read')) menuItems.push({ label: t('dashboard.exportConfig'), icon: 'download', onSelect: () => exportConfig(iid) });
     // Recharger applique la config en vigueur : à chaud pour frpc, par un
     // redémarrage automatique pour frps
     // Reload applies the current config: live for frpc, through an automatic
@@ -242,6 +269,25 @@ function serviceCard(iid) {
       menuItems.length ? menuButton(menuItems) : null),
     h('div', { class: 'svc-body' }, body),
     h('div', { class: 'svc-actions' }, actions));
+}
+
+/** Télécharge le fichier de configuration de l'instance tel qu'il est sur le
+ *  disque. / Downloads an instance's configuration file as it is on disk. */
+async function exportConfig(iid) {
+  try {
+    const d = await apiOk(`/api/config/${encodeURIComponent(iid)}`);
+    if (!d.exists) { toast(t('dashboard.exportMissing'), 'error'); return; }
+    const name = `${iid}.toml`;
+    const url = URL.createObjectURL(new Blob([d.content || ''], { type: 'application/toml' }));
+    const link = h('a', { href: url, download: name });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    // Laissez le navigateur démarrer le téléchargement avant de libérer le blob
+    // Let the browser start the download before freeing the blob
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(t('dashboard.exported', { name }), 'success');
+  } catch (e) { toastError(e); }
 }
 
 async function serviceAction(iid, action, btn) {
@@ -373,9 +419,12 @@ async function reinstall(type) {
  *  copiée d'une instance du même type. Créée arrêtée.
  *  New frps or frpc instance: name (suffix), default configuration or copied
  *  from an instance of the same type. Created stopped. */
-async function newInstance() {
+async function newInstance(importFirst = false) {
   const standalone = store.standalone;
   let type = 'frpc';
+  // Valeur du choix « Importer un fichier .toml » dans la liste des configurations
+  // Value of the "Import a .toml file" choice in the configuration list
+  const IMPORT = '__import__';
   const result = await openDialog({
     title: t('dashboard.new.title'),
     description: t('dashboard.new.description'),
@@ -388,6 +437,29 @@ async function newInstance() {
       const copySelect = select([], '');
       const copyHint = h('p', { class: 'field-hint' });
       const errorBox = h('div', { hidden: true });
+      // Import d'un ou plusieurs fichiers complets : leur contenu part tel quel
+      // au serveur, avec un aperçu par fichier
+      // Import of one or more complete files: their content is sent to the
+      // server as is, with a preview for each file
+      let importItems = [];
+      let importSeq = 0;
+      let importSuggested = '';
+      const file = h('input', { type: 'file', accept: '.toml,text/plain', multiple: true, hidden: true });
+      const fileBtn = button(t('dashboard.new.importChoose'), { size: 'sm', iconName: 'upload', onClick: () => file.click() });
+      const fileChosen = h('p', { class: 'field-hint' }, t('dashboard.new.importNoFile'));
+      const importList = h('div', { class: 'form-stack' });
+      const bulkHint = h('p', { class: 'field-hint', hidden: true }, t('dashboard.new.importBulkHint'));
+      const importBox = h('div', { class: 'form-stack', hidden: true },
+        h('div', { class: 'row-actions' }, fileBtn, file), fileChosen, importList, bulkHint);
+      // Créée, l'instance s'ouvre sur sa configuration : c'est là qu'on renseigne
+      // le serveur et le jeton avant de la démarrer.
+      // Created, the instance opens on its configuration: that is where the
+      // server and token are filled in before starting it.
+      const configure = switchRow({
+        label: t('dashboard.new.configure'),
+        description: t('dashboard.new.configureHint'),
+        checked: true,
+      });
       // Fichier déposé à la main : son nom suit le type choisi (frpc-nom.toml ou frps-nom.toml)
       // File dropped by hand: its name follows the chosen type (frpc-name.toml or frps-name.toml)
       const manualBox = h('div');
@@ -408,40 +480,182 @@ async function newInstance() {
         const previous = copySelect.value;
         copySelect.replaceChildren(
           h('option', { value: '' }, t('dashboard.new.copyNone')),
-          ...sources.map((iid) => h('option', { value: iid }, t('dashboard.new.copyFrom', { name: displayName(iid) }))));
-        copySelect.value = sources.includes(previous) ? previous : '';
-        copyHint.textContent = t(copySelect.value ? `dashboard.new.copyHint.${type}` : `dashboard.new.defaultHint.${type}`);
+          ...sources.map((iid) => h('option', { value: iid }, t('dashboard.new.copyFrom', { name: displayName(iid) }))),
+          h('option', { value: IMPORT }, t('dashboard.new.importOption')));
+        copySelect.value = previous === IMPORT || sources.includes(previous) ? previous : '';
+        const importing = copySelect.value === IMPORT;
+        importBox.hidden = !importing;
+        copyHint.textContent = t(importing ? 'dashboard.new.importHint'
+          : copySelect.value ? `dashboard.new.copyHint.${type}` : `dashboard.new.defaultHint.${type}`);
+        // Le fichier importé est déjà complet : le rappel sur les fichiers déposés à la main n'a pas sa place
+        // The imported file is already complete: the reminder about hand-dropped files does not belong here
+        manualBox.hidden = importing;
         manualBox.replaceChildren(callout({ type: 'neutral', compact: true, text: t(standalone ? 'dashboard.new.manualStandalone' : 'dashboard.new.manual', { type }) }));
+        // Un seul fichier : nom, type et « configurer » s'appliquent ; plusieurs
+        // fichiers : chacun prend son nom et son type du fichier
+        // One file: name, type and "configure" apply; several files: each takes
+        // its name and type from the file
+        nameField.hidden = importing && importItems.length > 1;
+        typeField.hidden = importing && importItems.length > 1;
+        configure.hidden = importing && importItems.length > 1;
+        bulkHint.hidden = !(importing && importItems.length > 1);
       };
       const typeControl = segmented(['frpc', 'frps'].map((v) => ({
         value: v, label: t(`instance.type.${v}`), icon: v === 'frps' ? 'server' : 'laptop',
       })), type, (v) => { type = v; refresh(); }, { label: t('dashboard.new.type') });
+      const typeField = h('div', { class: 'field' }, h('span', { class: 'field-label' }, t('dashboard.new.type')), typeControl);
+      const nameField = h('div', null,
+        field({ label: t('dashboard.new.name'), hint: t('dashboard.new.nameHint'), control: nameInput }), preview);
+
+      // Carte d'un fichier : type, serveur, tunnels détectés et conflits
+      // One file's card: type, server, detected tunnels and conflicts
+      const importCard = (item) => {
+        const s = item.summary;
+        if (item.error) return callout({ type: 'danger', compact: true, title: item.file.name, text: item.error });
+        const lines = [];
+        if (s?.server) lines.push(h('div', { class: 'mono' }, t('dashboard.new.importServer', { server: s.server })));
+        if (s?.type === 'frpc') {
+          if (s.tunnels?.length) {
+            lines.push(h('div', null,
+              h('strong', null, t('dashboard.new.importPorts')),
+              h('ul', { class: 'admin-steps' }, s.tunnels.map((x) => h('li', null, x)))));
+          } else {
+            lines.push(h('p', { class: 'field-hint' }, t('dashboard.new.importNoTunnels')));
+          }
+          if (s.visitors > 0) lines.push(h('p', { class: 'field-hint' }, t('dashboard.new.importVisitors', { count: s.visitors })));
+        }
+        if (item.conflicts.length) {
+          lines.push(h('div', { style: { marginTop: '6px' } },
+            h('strong', null, t('dashboard.new.importConflictTitle')),
+            h('ul', { class: 'admin-steps' }, item.conflicts.map((x) => h('li', null, x)))));
+        }
+        return callout({
+          type: item.conflicts.length ? 'warn' : 'neutral',
+          compact: true,
+          iconName: s?.type === 'frps' ? 'server' : 'laptop',
+          title: `${item.file.name}${s?.type ? ` · ${s.type}` : ''}`,
+          text: !s ? t('dashboard.new.importLoading') : lines.length ? h('div', null, lines) : t('dashboard.new.importNoTunnels'),
+        });
+      };
+      const renderImports = () => {
+        importList.replaceChildren(...importItems.map(importCard));
+        fileChosen.hidden = importItems.length > 0;
+        fileChosen.textContent = t('dashboard.new.importNoFile');
+        refresh();
+      };
       nameInput.addEventListener('input', () => { setFieldError(nameInput, ''); refresh(); });
       copySelect.addEventListener('change', refresh);
-      refresh();
-
-      // Créée, l'instance s'ouvre sur sa configuration : c'est là qu'on renseigne
-      // le serveur et le jeton avant de la démarrer.
-      // Created, the instance opens on its configuration: that is where the
-      // server and token are filled in before starting it.
-      const configure = switchRow({
-        label: t('dashboard.new.configure'),
-        description: t('dashboard.new.configureHint'),
-        checked: true,
+      file.addEventListener('change', async () => {
+        const files = Array.from(file.files || []);
+        file.value = '';
+        importItems = files.map((f) => ({ file: f, text: '', summary: null, conflicts: [], error: '' }));
+        errorBox.hidden = true;
+        renderImports();
+        const seq = ++importSeq;
+        await Promise.all(importItems.map(async (item) => {
+          try { item.text = await item.file.text(); } catch { item.text = ''; }
+          if (!item.text.trim()) { item.error = t('dashboard.new.importReadError'); return; }
+          try {
+            const d = await post('/api/instance/import-check', { content: item.text });
+            if (d.ok && d.valid === false) { item.error = t('dashboard.new.importInvalidToml'); return; }
+            if (d.ok) { item.summary = d; item.conflicts = d.conflicts || []; }
+          } catch { /* la création validera le fichier / creation validates the file */ }
+        }));
+        if (seq !== importSeq) return;
+        if (importItems.length === 1) {
+          const item = importItems[0];
+          const detected = importType(item.file.name, item.summary?.type);
+          if (detected && detected !== type) {
+            typeControl.querySelector(`[data-value="${detected}"]`)?.click();
+          }
+          const fileType = detected || type;
+          const wanted = importSuffix(item.file.name, fileType);
+          if (wanted && (!nameInput.value.trim() || nameInput.value === importSuggested) &&
+            instanceIdOf(fileType, wanted) !== '' && instanceIdOf(fileType, wanted) !== 'other') {
+            nameInput.value = wanted;
+            importSuggested = wanted;
+            setFieldError(nameInput, '');
+          }
+        }
+        renderImports();
       });
+      refresh();
+      if (importFirst) {
+        copySelect.value = IMPORT;
+        refresh();
+      }
+
       const createBtn = button(t('dashboard.new.create'), { variant: 'primary', type: 'submit', form: 'new-instance-form', iconName: 'plus' });
       const submit = (e) => {
         e.preventDefault();
         errorBox.hidden = true;
+        const importing = copySelect.value === IMPORT;
+        if (importing && !importItems.length) {
+          errorBox.replaceChildren(callout({ type: 'danger', compact: true, text: t('dashboard.new.importNoFile') }));
+          errorBox.hidden = false;
+          return;
+        }
+        if (importing && importItems.length > 1) {
+          // Plusieurs services : chacun garde son nom et son type de fichier
+          // Several services: each keeps its name and type from its file
+          if (importItems.some((it) => it.error)) {
+            errorBox.replaceChildren(callout({ type: 'danger', compact: true, text: t('dashboard.new.importReadError') }));
+            errorBox.hidden = false;
+            return;
+          }
+          const seen = new Set();
+          let invalid = false;
+          for (const item of importItems) {
+            item.type = importType(item.file.name, item.summary?.type) || 'frpc';
+            item.suffix = importSuffix(item.file.name, item.type);
+            const id = instanceIdOf(item.type, item.suffix);
+            if (!id || id === 'other') {
+              item.error = t('dashboard.new.importInvalidName');
+              invalid = true;
+            } else if (seen.has(id)) {
+              item.error = t('dashboard.new.importDuplicate', { id });
+              invalid = true;
+            } else {
+              seen.add(id);
+            }
+          }
+          if (invalid) {
+            renderImports();
+            errorBox.replaceChildren(callout({ type: 'danger', compact: true, text: t('dashboard.new.importFixFiles') }));
+            errorBox.hidden = false;
+            return;
+          }
+          busy(createBtn, async () => {
+            const results = [];
+            for (const item of importItems) {
+              try {
+                const d = await post('/api/instance/create', { type: item.type, name: item.suffix, content: item.text });
+                results.push({ file: item.file.name, ...d });
+              } catch (err) {
+                results.push({ file: item.file.name, ok: false, msg: err.message });
+              }
+            }
+            close({ bulk: true, results });
+          });
+          return;
+        }
         const final = instanceIdOf(type, suffix());
         if (!final || final === 'other') {
           setFieldError(nameInput, t(final ? 'dashboard.new.nameOtherType' : 'dashboard.new.nameInvalid', { other: type === 'frps' ? 'frpc' : 'frps' }));
           nameInput.focus();
           return;
         }
+        const item = importItems[0];
+        if (importing && (!item || !item.text)) {
+          errorBox.replaceChildren(callout({ type: 'danger', compact: true, text: t('dashboard.new.importNoFile') }));
+          errorBox.hidden = false;
+          return;
+        }
         busy(createBtn, async () => {
           try {
-            const d = await post('/api/instance/create', { type, name: suffix(), copy_from: copySelect.value });
+            const body = { type, name: suffix(), copy_from: importing ? '' : copySelect.value };
+            if (importing) body.content = item.text;
+            const d = await post('/api/instance/create', body);
             if (d.ok) { close({ ...d, configure: configure.input.checked }); return; }
             errorBox.replaceChildren(callout({ type: 'danger', compact: true, text: d.msg || t('errors.generic') }));
             errorBox.hidden = false;
@@ -450,9 +664,10 @@ async function newInstance() {
       };
       return {
         body: [h('form', { id: 'new-instance-form', class: 'form-stack', onSubmit: submit, novalidate: true },
-          h('div', { class: 'field' }, h('span', { class: 'field-label' }, t('dashboard.new.type')), typeControl),
-          h('div', null, field({ label: t('dashboard.new.name'), hint: t('dashboard.new.nameHint'), control: nameInput }), preview),
+          typeField,
+          nameField,
           h('div', null, field({ label: t('dashboard.new.copy'), control: copySelect }), copyHint),
+          importBox,
           configure,
           manualBox,
           errorBox)],
@@ -461,6 +676,29 @@ async function newInstance() {
     },
   }).result;
   if (!result) return;
+  if (result.bulk) {
+    const ok = result.results.filter((r) => r.ok);
+    const failed = result.results.filter((r) => !r.ok);
+    if (failed.length) {
+      openDialog({
+        title: t('dashboard.new.importResultTitle'),
+        build: ({ close: closeResult }) => ({
+          body: [h('div', { class: 'form-stack' }, result.results.map((r) => callout({
+            type: r.ok ? 'success' : 'danger',
+            compact: true,
+            title: r.file,
+            text: r.msg || t('errors.generic'),
+          })))],
+          foot: [button(t('common.close'), { onClick: () => closeResult(undefined), autofocus: true })],
+        }),
+      });
+    } else {
+      toast(t('dashboard.new.importedMany', { count: ok.length }), 'success', 6000);
+    }
+    orphanKey = '';
+    await detect().catch(() => {});
+    return;
+  }
   toast(result.msg || t('dashboard.new.created', { id: result.id }), 'success', 6000);
   orphanKey = '';
   await detect().catch(() => {});

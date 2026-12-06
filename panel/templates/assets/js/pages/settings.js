@@ -402,7 +402,8 @@ function loginLinksCard() {
     list.replaceChildren(h('ul', { class: 'rows' }, items.map((l) => h('li', { class: 'row us-row' },
       h('div', { class: 'row-name' }, h('span', { class: 'mono', title: l.prefix }, l.name || l.prefix)),
       h('div', { class: 'fw-detail' },
-        h('span', null, h('small', null, t('settings.account.loginLinksExpires')), h('span', null, when(l.expires))),
+        h('span', null, h('small', null, t('settings.account.loginLinksExpires')),
+          h('span', null, l.expires ? when(l.expires) : badge(t('settings.account.loginLinksNeverBadge'), 'warn'))),
         h('span', null, h('small', null, t('settings.account.lastSeen')), h('span', null, when(l.last_used)))),
       h('div', { class: 'row-actions' },
         button('', { variant: 'ghost', size: 'sm', iconName: 'edit', title: t('common.edit'),
@@ -415,19 +416,31 @@ function loginLinksCard() {
   function expiryFields(initialDays, never) {
     const days = input({ value: initialDays, inputmode: 'numeric', mono: true });
     const permanent = switchRow({ label: t('settings.account.loginLinksNever'), checked: never });
+    const warn = callout({ type: 'warn', compact: true, text: t('settings.account.loginLinksNeverWarn') });
     const daysField = field({ label: t('settings.account.loginLinksDays'), hint: t('settings.account.loginLinksDaysHint'), control: days });
     const sync = () => {
       days.disabled = permanent.input.checked;
+      warn.hidden = !permanent.input.checked;
       if (days.disabled) setFieldError(days, '');
     };
     permanent.input.addEventListener('change', sync);
     sync();
     const value = () => (permanent.input.checked ? 0 : Number(days.value));
+    const isPermanent = () => permanent.input.checked;
     return {
-      days, node: h('div', null, daysField, permanent), value,
-      valid: () => permanent.input.checked
-        || (days.value.trim() !== '' && Number.isInteger(value()) && value() >= 1),
+      days, node: h('div', null, daysField, permanent, warn), value, isPermanent,
+      valid: () => isPermanent()
+        || (days.value.trim() !== '' && Number.isInteger(value()) && value() >= 1 && value() <= 365),
     };
+  }
+
+  /** Un lien permanent vaut un mot de passe : confirmation explicite. */
+  async function confirmPermanent() {
+    return confirmDialog({
+      title: t('settings.account.loginLinksNeverConfirmTitle'),
+      message: t('settings.account.loginLinksNeverConfirmText'),
+      confirmLabel: t('settings.account.loginLinksNever'), danger: true,
+    });
   }
 
   async function edit(l) {
@@ -446,11 +459,12 @@ function loginLinksCard() {
           setFieldError(exp.days, daysOk ? '' : t('settings.account.loginLinksDaysMin'));
           setFieldError(pw.input, local && !pw.input.value ? t('validation.required') : '');
           if (!daysOk || (local && !pw.input.value)) return;
+          if (exp.isPermanent() && !(await confirmPermanent())) return;
           await busy(go, async () => {
             try {
               const r = await api(`/api/me/login-links/${encodeURIComponent(l.id)}`, {
                 method: 'PATCH',
-                body: { days: exp.value(), current_password: pw.input.value || undefined },
+                body: { days: exp.value(), never_expires: exp.isPermanent() || undefined, current_password: pw.input.value || undefined },
               });
               if (!r.ok) { toastResult(r); return; }
               close(r);
@@ -484,11 +498,12 @@ function loginLinksCard() {
           setFieldError(exp.days, daysOk ? '' : t('settings.account.loginLinksDaysMin'));
           setFieldError(pw.input, local && !pw.input.value ? t('validation.required') : '');
           if (!daysOk || (local && !pw.input.value)) return;
+          if (exp.isPermanent() && !(await confirmPermanent())) return;
           await busy(go, async () => {
             try {
               const r = await api('/api/me/login-links', {
                 method: 'POST',
-                body: { name: name.value.trim(), days: exp.value(), current_password: pw.input.value || undefined },
+                body: { name: name.value.trim(), days: exp.value(), never_expires: exp.isPermanent() || undefined, current_password: pw.input.value || undefined },
               });
               if (!r.ok) { toastResult(r); return; }
               close(r);
@@ -848,20 +863,46 @@ function siteCertsCard({ onChange } = {}) {
 }
 
 function downloadsCard(cfg) {
+  // Sommes épinglées : sans github.com, un miroir tiers ne sert l'archive que
+  // si elle correspond à l'une de ces lignes, copiées depuis la release.
+  // Pinned sums: without github.com, a third-party mirror only serves the
+  // archive when it matches one of these lines, copied from the release.
+  const sums = h('textarea', {
+    class: 'input input-mono fw-textarea', rows: 4, spellcheck: 'false',
+    placeholder: 'sha256  frp_0.72.0_linux_amd64.tar.gz',
+  });
+  sums.value = cfg.frp_checksums || '';
+  const saveSums = button(t('common.save'), {
+    variant: 'primary',
+    onClick: () => busy(saveSums, async () => {
+      try {
+        const d = await api('/api/manager/config', { method: 'POST', body: { frp_checksums: sums.value } });
+        if (d.ok) toast(t('settings.network.frpSumsSaved'), 'success');
+        else toastResult(d);
+      } catch (err) { toastError(err); }
+    }),
+  });
   return card({
     title: t('settings.network.downloadsTitle'), cls: 'card-center',
-    body: switchRow({
-      label: t('settings.network.mirrors'),
-      description: t('settings.network.mirrorsDesc'),
-      checked: cfg.download_mirrors !== false,
-      onChange: async (checked) => {
-        try {
-          const d = await api('/api/manager/config', { method: 'POST', body: { download_mirrors: checked } });
-          if (d.ok) toast(t('settings.network.mirrorsSaved'), 'success');
-          else toastResult(d);
-        } catch (err) { toastError(err); }
-      },
-    }),
+    body: h('div', { class: 'form-stack' },
+      switchRow({
+        label: t('settings.network.mirrors'),
+        description: t('settings.network.mirrorsDesc'),
+        checked: cfg.download_mirrors !== false,
+        onChange: async (checked) => {
+          try {
+            const d = await api('/api/manager/config', { method: 'POST', body: { download_mirrors: checked } });
+            if (d.ok) toast(t('settings.network.mirrorsSaved'), 'success');
+            else toastResult(d);
+          } catch (err) { toastError(err); }
+        },
+      }),
+      field({
+        label: t('settings.network.frpSums'),
+        hint: t('settings.network.frpSumsDesc'),
+        control: sums,
+      })),
+    foot: [saveSums],
   });
 }
 

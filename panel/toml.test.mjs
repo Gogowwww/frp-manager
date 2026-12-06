@@ -7,7 +7,7 @@
 // multi-line string alone. No dependency.
 import assert from 'node:assert/strict';
 import {
-  parseToml, stripBlocks, tablesAfterBlocks, composeClientConfig,
+  parseToml, stripBlocks, tablesAfterBlocks, composeClientConfig, configType,
   proxyFromBlock, visitorFromBlock, generateProxy, mergeConnection,
 } from './templates/assets/js/toml.js';
 
@@ -45,6 +45,14 @@ const quoted = [
   '"port" = 7_400',
   '',
 ].join('\n');
+
+check('configType : client, serveur, indécis', () => {
+  assert.equal(configType('serverAddr = "x"'), 'frpc');
+  assert.equal(configType('[[proxies]]\nname = "a"\ntype = "tcp"'), 'frpc');
+  assert.equal(configType('bindPort = 7000'), 'frps');
+  assert.equal(configType('bindPort = 7000\nserverAddr = "x"'), '');
+  assert.equal(configType('includes = ["confd/*.toml"]'), '');
+});
 
 check('parseToml : en-têtes et clés entre guillemets', () => {
   const c = parseToml(quoted);

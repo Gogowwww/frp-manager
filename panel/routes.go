@@ -680,6 +680,19 @@ func init() {
 		if v, ok := data["download_mirrors"]; ok {
 			patch["download_mirrors"] = truthy(v)
 		}
+		// Sommes épinglées : une faute de copie est refusée, sinon elle
+		// désactiverait silencieusement les miroirs pour cette version.
+		// Pinned sums: a copy/paste mistake is rejected, otherwise it would
+		// silently disable mirrors for that version.
+		if v, ok := data["frp_checksums"]; ok {
+			text, valid := normalizeFrpChecksums(pyStr(v))
+			if !valid {
+				c.Fail(http.StatusBadRequest, c.M("Sommes de contrôle invalides : une ligne par fichier, au format « empreinte SHA-256 (64 caractères hexadécimaux)  nom_du_fichier ».",
+					"Invalid checksums: one line per file, in the format “SHA-256 digest (64 hex characters)  file_name”."))
+				return
+			}
+			patch["frp_checksums"] = text
+		}
 		if v, ok := data["anonymous_stats"]; ok {
 			patch["anonymous_stats"] = truthy(v)
 		}
@@ -1494,7 +1507,11 @@ func (l Lang) writeConfigFileAt(p, content string, trusted bool) (bool, string, 
 	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
 		return false, l.M("Erreur écriture : "+err.Error(), "Write error: "+err.Error()), 500
 	}
-	mode := os.FileMode(0o644)
+	// Nouveau fichier : root seulement (le jeton frp y est en clair). Un
+	// fichier existant garde ses droits : un chmod volontaire n'est pas annulé.
+	// New file: root only (the frp token is in clear text). An existing file
+	// keeps its mode: a deliberate chmod is not undone.
+	mode := os.FileMode(0o600)
 	if st, err := os.Stat(real); err == nil {
 		mode = st.Mode().Perm()
 	}

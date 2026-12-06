@@ -7,8 +7,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"debug/elf"
 	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -187,6 +191,47 @@ func TestDockerMountWriteOutsideSearchPaths(t *testing.T) {
 	}
 	if ok, _, code := FR.writeConfigFileAt(filepath.Join(mount, "frpc.conf"), validTOML, true); ok || code != 400 {
 		t.Fatal("extension non TOML acceptée")
+	}
+}
+
+// Les nouvelles configs frp contiennent le jeton : root seulement. Un fichier
+// existant garde ses droits (un chmod volontaire n'est pas annulé).
+// New frp configs hold the token: root only. An existing file keeps its mode
+// (a deliberate chmod is not undone).
+func TestNewConfigMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("modes POSIX")
+	}
+	e := setup(t)
+	dir := filepath.Join(e.dir, "frp")
+	os.MkdirAll(dir, 0o755)
+	configSearchPaths = []string{dir}
+
+	created := filepath.Join(dir, "frpc-new.toml")
+	if ok, msg, code := FR.writeConfigFile(created, validTOML); !ok || code != 200 {
+		t.Fatalf("%v %d %s", ok, code, msg)
+	}
+	st, err := os.Stat(created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Fatalf("droits d'un nouveau fichier : %v", st.Mode().Perm())
+	}
+
+	existing := filepath.Join(dir, "frpc-existing.toml")
+	if err := os.WriteFile(existing, []byte(validTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ok, msg, code := FR.writeConfigFile(existing, strings.Replace(validTOML, "7000", "7001", 1)); !ok || code != 200 {
+		t.Fatalf("%v %d %s", ok, code, msg)
+	}
+	st, err = os.Stat(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o644 {
+		t.Fatalf("droits d'un fichier existant : %v", st.Mode().Perm())
 	}
 }
 
@@ -701,6 +746,102 @@ func TestMirrorsCanBeDisabled(t *testing.T) {
 	cfgUpdate(Cfg{"download_mirrors": false})
 	if urls := buildDownloadMirrors("v0.71.0", "f.tar.gz"); !reflect.DeepEqual(urls, []string{"https://github.com/fatedier/frp/releases/download/v0.71.0/f.tar.gz"}) {
 		t.Fatalf("%v", urls)
+	}
+}
+
+// ── Sommes de contrôle épinglées ───────────────────────────────────────────
+
+func TestFrpChecksumsSettingValidated(t *testing.T) {
+	e := setup(t)
+	o := e.owner()
+	const digest = "84f27e39f11169f7adcef8e8b70c9329de17747b1f14dad9fb95eef5682ea716"
+	expectCode(t, o.post("/api/manager/config", J{"frp_checksums": "oups"}), 400)
+	expectCode(t, o.post("/api/manager/config", J{"frp_checksums": digest + "  frp_0.72.0_linux_amd64.tar.gz"}), 200)
+	conf, _ := o.get("/api/manager/config").json()["config"].(map[string]any)
+	if got, _ := conf["frp_checksums"].(string); got != digest+"  frp_0.72.0_linux_amd64.tar.gz" {
+		t.Fatalf("sommes enregistrées : %q", got)
+	}
+}
+
+func TestFrpChecksumsPinnedFormat(t *testing.T) {
+	const digest = "84f27e39f11169f7adcef8e8b70c9329de17747b1f14dad9fb95eef5682ea716"
+	got, ok := normalizeFrpChecksums("# commentaire\r\n" + digest + "  frp_0.72.0_linux_amd64.tar.gz\r\n\r\n")
+	if !ok || got != digest+"  frp_0.72.0_linux_amd64.tar.gz" {
+		t.Fatalf("normalisation : %q, %v", got, ok)
+	}
+	for _, bad := range []string{"pas une somme", digest + "  fichier\noups", digest[:63] + "  fichier"} {
+		if _, ok := normalizeFrpChecksums(bad); ok {
+			t.Fatalf("somme invalide acceptée : %q", bad)
+		}
+	}
+	if got, ok := normalizeFrpChecksums("  \n"); !ok || got != "" {
+		t.Fatalf("vide : %q, %v", got, ok)
+	}
+}
+
+// Un miroir ne doit jamais fournir la somme qui vérifie sa propre archive :
+// sans somme de github.com ni somme épinglée, son archive est refusée.
+// A mirror must never provide the checksum that verifies its own archive:
+// without a github.com or pinned checksum, its archive is refused.
+func TestMirrorNeedsTrustedChecksum(t *testing.T) {
+	setup(t)
+	savedGet := httpGet
+	defer func() { httpGet = savedGet }()
+	var asked []string
+	httpGet = func(url string, _ time.Duration, _ map[string]string) (*http.Response, error) {
+		asked = append(asked, url)
+		if strings.HasPrefix(url, "https://github.com/") {
+			return nil, errors.New("github injoignable")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("archive")), Header: http.Header{}}, nil
+	}
+	filename := frpArchive("0.72.0")
+	sum := sha256.Sum256([]byte("archive"))
+	pin := hex.EncodeToString(sum[:]) + "  " + filename
+	logf := func(string) {}
+
+	// Sans somme épinglée : aucune archive de miroir demandée.
+	// Without a pinned checksum: no mirror archive is requested.
+	cfgUpdate(Cfg{"download_mirrors": true, "frp_checksums": ""})
+	asked = nil
+	if path, _ := downloadArchive(FR, "0.72.0", "v0.72.0", logf); path != "" {
+		t.Fatalf("archive non vérifiable acceptée : %s", path)
+	}
+	for _, u := range asked {
+		if isThirdParty(u) {
+			t.Fatalf("miroir interrogé sans somme de contrôle : %s", u)
+		}
+	}
+
+	// Somme épinglée : l'archive du miroir est acceptée après vérification, et
+	// aucun miroir ne fournit la somme.
+	// Pinned checksum: the mirror archive is accepted after verification, and
+	// no mirror provides the checksum.
+	cfgUpdate(Cfg{"download_mirrors": true, "frp_checksums": pin})
+	asked = nil
+	path, _ := downloadArchive(FR, "0.72.0", "v0.72.0", logf)
+	if path == "" {
+		t.Fatal("archive du miroir refusée malgré une somme épinglée")
+	}
+	defer os.Remove(path)
+	usedMirror := false
+	for _, u := range asked {
+		if strings.Contains(u, frpChecksumsFile) && isThirdParty(u) {
+			t.Fatalf("somme demandée à un miroir : %s", u)
+		}
+		if isThirdParty(u) {
+			usedMirror = true
+		}
+	}
+	if !usedMirror {
+		t.Fatal("le miroir n'a pas été utilisé")
+	}
+
+	// Somme épinglée fausse : l'archive est rejetée.
+	// Wrong pinned checksum: the archive is rejected.
+	cfgUpdate(Cfg{"download_mirrors": true, "frp_checksums": strings.Repeat("0", 64) + "  " + filename})
+	if path, _ := downloadArchive(FR, "0.72.0", "v0.72.0", logf); path != "" {
+		t.Fatalf("archive altérée acceptée : %s", path)
 	}
 }
 

@@ -85,6 +85,11 @@ func defaultManagerConfig() Cfg {
 		// télécharger frp : pratique quand GitHub est filtré, mais c'est un
 		// intermédiaire de plus dans la chaîne d'approvisionnement.
 		"download_mirrors": true,
+		// Sommes SHA-256 épinglées (Réglages) : quand github.com est injoignable,
+		// un miroir n'est utilisé que si l'archive correspond à l'une d'elles.
+		// Pinned SHA-256 sums (Settings): when github.com is unreachable, a
+		// mirror is only used if the archive matches one of them.
+		"frp_checksums": "",
 		// Statistiques anonymes (stats.go) : seulement si l'administrateur l'accepte
 		// Anonymous statistics (stats.go): only if the administrator agrees
 		"anonymous_stats": false,
