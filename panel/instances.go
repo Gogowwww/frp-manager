@@ -794,7 +794,7 @@ func (l Lang) createInstance(bin, id, conf, content string) (bool, string, int) 
 	}
 	unit := id + ".service"
 	role := map[string]string{"frps": "server", "frpc": "client"}[bin]
-	if !hostWriteFile(unitDir+unit, fmt.Sprintf(frpUnitTemplate, role, id, program, conf)) {
+	if !hostWriteFile(unitDir+unit, fmt.Sprintf(frpUnitTemplate, role, id, program, conf), 0o644) {
 		if written != "" {
 			os.Remove(written)
 		}

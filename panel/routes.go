@@ -353,7 +353,7 @@ func init() {
 		var msg string
 		status := http.StatusOK
 		if docker {
-			done = hostWriteFile(cfgPath, content)
+			done = hostWriteFile(cfgPath, content, 0o600)
 			msg = c.M("Sauvegardé : "+cfgPath, "Saved: "+cfgPath)
 			if !done {
 				msg, status = c.M("Erreur écriture : "+cfgPath, "Write error: "+cfgPath), http.StatusInternalServerError
@@ -584,6 +584,15 @@ func init() {
 		// Contenu exact des statistiques anonymes, montré avant de les activer
 		// Exact content of the anonymous statistics, shown before turning them on
 		safe["anonymous_stats_payload"] = statsPayload()
+		// Proxy inverse absent de trusted_proxies : le panel voit l'adresse du
+		// proxy pour tous les visiteurs, et le verrouillage des tentatives les
+		// frappe tous ensemble. L'interface avertit et indique le fichier à
+		// corriger.
+		// Reverse proxy missing from trusted_proxies: the panel sees the proxy's
+		// address for every visitor, and the attempt lockout hits them all at
+		// once. The interface warns and points at the file to fix.
+		safe["forwarded_for_ignored"] = forwardedForIgnored(c.R)
+		safe["config_path"] = mgrConfFile
 		c.JSON(J{"ok": true, "config": safe})
 	}))
 

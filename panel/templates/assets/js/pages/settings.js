@@ -730,6 +730,17 @@ const access = {
       host.append(callout({ type: 'danger', title: t('settings.loadError'), text: e.message }));
       return;
     }
+    // Proxy inverse non déclaré : toutes les connexions partagent son adresse,
+    // donc le verrouillage après 5 échecs s'applique à tout le monde.
+    // Undeclared reverse proxy: every connection shares its address, so the
+    // lockout after 5 failures applies to everyone.
+    if (cfg.forwarded_for_ignored === true) {
+      host.append(callout({
+        type: 'warn',
+        title: t('settings.network.proxyTitle'),
+        text: t('settings.network.proxyText', { path: cfg.config_path || '/etc/frp-manager/frp-manager.json' }),
+      }));
+    }
     host.append(listenCard(cfg), downloadsCard(cfg), statsCard(cfg));
   },
 };

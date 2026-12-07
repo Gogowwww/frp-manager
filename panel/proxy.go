@@ -128,6 +128,19 @@ func clientIPFrom(remoteAddr, xff string, trusted []netip.Prefix) string {
 	return ip.String()
 }
 
+// forwardedForIgnored : la requête porte X-Forwarded-For mais ne vient pas d'un
+// proxy de confiance. L'en-tête est alors ignoré et toutes les connexions
+// derrière ce proxy partagent son adresse, limitation des tentatives comprise :
+// quelques échecs de connexion verrouillent tout le monde.
+// forwardedForIgnored: the request carries X-Forwarded-For but does not come from
+// a trusted proxy. The header is then ignored and every connection behind that
+// proxy shares its address, rate limiting included: a few failed sign-ins lock
+// everybody out.
+func forwardedForIgnored(r *http.Request) bool {
+	return strings.TrimSpace(r.Header.Get("X-Forwarded-For")) != "" &&
+		!proxyTrusted(peerAddr(r.RemoteAddr), trustedProxyPrefixes())
+}
+
 // requestScheme : schéma vu par le navigateur ; X-Forwarded-Proto n'est cru que
 // depuis un proxy de confiance.
 // requestScheme: scheme seen by the browser; X-Forwarded-Proto is trusted only

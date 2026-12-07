@@ -50,6 +50,52 @@ func TestClientIPFrom(t *testing.T) {
 	}
 }
 
+func TestForwardedForIgnored(t *testing.T) {
+	saved := cfg()
+	t.Cleanup(func() { setCfg(saved) })
+	setCfg(Cfg{"trusted_proxies": "10.0.0.0/8"})
+	cases := []struct {
+		name, peer, xff string
+		want            bool
+	}{
+		{"direct, sans en-tête", "192.0.2.10:5000", "", false},
+		{"proxy inconnu", "192.0.2.10:5000", "203.0.113.9", true},
+		{"proxy de confiance", "10.0.0.5:5000", "203.0.113.9", false},
+		{"pair hors de la liste", "192.168.1.2:5000", "203.0.113.9", true},
+		{"pair sans IP", "unix", "203.0.113.9", true},
+	}
+	for _, tc := range cases {
+		r := httptest.NewRequest("GET", "http://panel.example.org/settings", nil)
+		r.RemoteAddr = tc.peer
+		if tc.xff != "" {
+			r.Header.Set("X-Forwarded-For", tc.xff)
+		}
+		if got := forwardedForIgnored(r); got != tc.want {
+			t.Errorf("%s : %v, attendu %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestManagerConfigForwardedFor(t *testing.T) {
+	env := setup(t)
+	env.setPassword(testPassword, "admin", false)
+	c := env.client()
+	expectCode(t, c.login("admin", testPassword), 200)
+	conf := c.get("/api/manager/config").json()["config"].(map[string]any)
+	if conf["forwarded_for_ignored"] == true {
+		t.Fatal("avertissement affiché sans en-tête X-Forwarded-For")
+	}
+	r := c.do("GET", "/api/manager/config", nil, map[string]string{"X-Forwarded-For": "203.0.113.9"})
+	expectCode(t, r, 200)
+	conf = r.json()["config"].(map[string]any)
+	if conf["forwarded_for_ignored"] != true {
+		t.Fatalf("proxy non déclaré non signalé : %v", conf["forwarded_for_ignored"])
+	}
+	if conf["config_path"] == nil || conf["config_path"] == "" {
+		t.Fatal("chemin de configuration absent")
+	}
+}
+
 func TestRequestScheme(t *testing.T) {
 	trusted := parseProxyList("127.0.0.1/32")
 	r := httptest.NewRequest("GET", "http://panel.example.org/login", nil)
