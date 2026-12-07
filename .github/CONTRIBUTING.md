@@ -50,7 +50,9 @@ It runs what the continuous integration runs: `gofmt`, `go vet`, the panel
 and tools tests (when the private repository's `tools/` are present), the
 interface test (`panel/toml.test.mjs`), `govulncheck` and the shell syntax
 checks. The POSIX permission tests (0600 files) only run on
-Linux, so they are skipped on Windows; CI runs them.
+Linux, so they are skipped on Windows; CI runs them. On Windows without
+Docker, `sh packaging/check-linux.sh` runs the Go suite in WSL, including
+those POSIX tests.
 
 - One pull request = one topic. Describe the problem it solves and how you
   tested it (install script, Docker, or both).

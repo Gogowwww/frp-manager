@@ -89,6 +89,7 @@ ok
 step "syntaxe des scripts shell"
 bash -n panel/install.sh
 for f in \
+	packaging/check-linux.sh \
 	packaging/check-release-assets.sh \
 	packaging/deb/postinst \
 	packaging/deb/prerm \

@@ -134,7 +134,7 @@ jobs:
           if [ -d tools ]; then go test -count=1 ./tools/...; fi
           go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
           bash -n panel/install.sh
-          for f in packaging/check-release-assets.sh packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm packaging/deb/build-deb.sh packaging/deb/publish-pages.sh; do
+          for f in packaging/check-linux.sh packaging/check-release-assets.sh packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm packaging/deb/build-deb.sh packaging/deb/publish-pages.sh; do
             sh -n "$f"
           done
 
