@@ -198,6 +198,16 @@ function serviceCard(iid) {
   if (status === 'missing') {
     body.unshift(callout({ type: 'warn', text: t('dashboard.binaryMissing', { type: inst.type }) }));
   }
+  // frpc en marche mais tunnels absents côté frps : un processus vivant ne dit
+  // pas que le tunnel fonctionne
+  // frpc running but tunnels missing on the frps side: a live process does not
+  // mean the tunnel works
+  if (running && inst.tunnel?.state === 'down') {
+    body.unshift(callout({
+      type: 'danger', title: t('dashboard.tunnelDownTitle'),
+      text: inst.tunnel.detail || t('dashboard.tunnelDownText'),
+    }));
+  }
 
   // Démarrage automatique (systemd uniquement)
   if (!docker && status !== 'missing' && can('instances.control')) {

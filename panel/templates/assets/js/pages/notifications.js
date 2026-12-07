@@ -26,13 +26,14 @@ const LEVEL_BADGE = { info: '', success: 'success', warning: 'warn', error: 'dan
 // Événements regroupés dans le formulaire
 const GROUPS = [
   ['instances', ['instance.down', 'instance.up']],
+  ['tunnels', ['tunnel.down', 'tunnel.up']],
   ['security', ['login.locked', 'login.success']],
   ['changes', ['config.saved', 'firewall.saved']],
   ['updates', ['update.panel', 'update.frp', 'update.frp_installed', 'panel.started']],
 ];
 // Modèles de départ : un clic remplit nom, événements et options
 const PRESETS = [
-  { id: 'outages', events: ['instance.down', 'instance.up'], cooldown: 60 },
+  { id: 'outages', events: ['instance.down', 'instance.up', 'tunnel.down', 'tunnel.up'], cooldown: 60 },
   { id: 'security', events: ['login.locked', 'login.success', 'firewall.saved'], cooldown: 0 },
   { id: 'updates', events: ['update.panel', 'update.frp', 'update.frp_installed'], cooldown: 0 },
   { id: 'all', events: ['*'], cooldown: 0 },

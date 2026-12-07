@@ -4,7 +4,7 @@
 
 import { t } from '../i18n.js';
 import { api, apiOk, post } from '../api.js';
-import { can, frpcIds, usedFrpcIds, displayName, waitRunning } from '../store.js';
+import { store, can, frpcIds, usedFrpcIds, displayName, waitRunning } from '../store.js';
 import {
   h, icon, button, card, toast, toastError, openDialog, confirmDialog,
   field, setFieldError, input, select, selectPill, secretInput, switchRow, segmented, emptyState,
@@ -290,6 +290,18 @@ function renderStatusHint() {
   const st = S.status;
   // Activer l'API ou redémarrer frpc : config enregistrée, frpc sur cette machine
   const fixable = !S.docker && !isDirty() && can('config.write') && can('instances.control');
+  const hints = [];
+  // frpc en marche mais tunnels absents côté frps : état relevé sur son journal
+  // par le panel, affiché ici quand l'API d'administration ne le dit pas elle-même
+  // frpc running but tunnels missing on the frps side: state read from its log by
+  // the panel, shown here when the admin API does not say it itself
+  const health = store.instances[S.iid]?.tunnel;
+  if (health?.state === 'down') {
+    hints.push(callout({
+      type: 'danger', title: t('dashboard.tunnelDownTitle'),
+      text: health.detail || t('dashboard.tunnelDownText'),
+    }));
+  }
   let hint = null;
   if (st && S.proxies.some(serverPicked)) {
     if (!st.admin) {
@@ -301,8 +313,9 @@ function renderStatusHint() {
         actions: fixable ? [button(t('tunnels.reloadFrpc'), { size: 'sm', onClick: (e) => { e.currentTarget.disabled = true; reloadFrpc().then(() => load()); } })] : [] });
     }
   }
-  host.replaceChildren(...(hint ? [hint] : []));
-  host.hidden = !hint;
+  if (hint) hints.push(hint);
+  host.replaceChildren(...hints);
+  host.hidden = !hints.length;
 }
 
 /** Active le tableau de bord local de frpc (127.0.0.1, mot de passe aléatoire),

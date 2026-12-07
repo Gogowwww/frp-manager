@@ -30,12 +30,14 @@ import (
 type webhookEvent struct{ level, fr, en string }
 
 // id → (niveau, français, anglais)
-var webhookEventOrder = []string{"instance.down", "instance.up", "login.success", "login.locked", "config.saved",
+var webhookEventOrder = []string{"instance.down", "instance.up", "tunnel.down", "tunnel.up", "login.success", "login.locked", "config.saved",
 	"firewall.saved", "update.panel", "update.frp", "update.frp_installed", "panel.started", "network.threshold"}
 
 var webhookEvents = map[string]webhookEvent{
 	"instance.down":        {"error", "Instance arrêtée", "Instance stopped"},
 	"instance.up":          {"success", "Instance démarrée", "Instance started"},
+	"tunnel.down":          {"error", "Tunnel hors ligne", "Tunnel offline"},
+	"tunnel.up":            {"success", "Tunnel rétabli", "Tunnel restored"},
 	"login.success":        {"info", "Connexion au panel", "Panel sign-in"},
 	"login.locked":         {"warning", "Adresse verrouillée (échecs de connexion)", "Address locked out (failed sign-ins)"},
 	"config.saved":         {"info", "Configuration modifiée", "Configuration changed"},
@@ -598,9 +600,66 @@ func webhookInstanceEvents(instances map[string]J, seen, pending map[string]bool
 	}
 }
 
+// webhookTunnelEvents suit l'état des tunnels de chaque frpc ; comme pour les
+// instances, un changement doit tenir deux relevés d'affilée avant d'être
+// annoncé. Les états inconnus (journal illisible, API muette) ne disent rien.
+// webhookTunnelEvents tracks each frpc's tunnel state; as for instances, a
+// change must hold for two readings before being announced. Unknown states
+// (unreadable log, silent API) say nothing.
+func webhookTunnelEvents(states map[string]tunnelHealth, seen, pending map[string]string) {
+	for _, iid := range sortedKeys(states) {
+		h := states[iid]
+		if h.State != tunnelUp && h.State != tunnelDown {
+			delete(seen, iid)
+			delete(pending, iid)
+			continue
+		}
+		prev, known := seen[iid]
+		switch {
+		case !known:
+			seen[iid] = h.State
+		case h.State == prev:
+			delete(pending, iid)
+		default:
+			if p, ok := pending[iid]; !ok || p != h.State {
+				pending[iid] = h.State // premier relevé différent : à confirmer
+				continue
+			}
+			seen[iid] = h.State
+			delete(pending, iid)
+			name := tunnelDisplayName(iid)
+			detail := h.Detail
+			if detail == "" {
+				detail = systemLang().M("Le client frpc n'est plus connecté à frps.",
+					"The frpc client is no longer connected to frps.")
+			}
+			if h.State == tunnelDown {
+				webhookEmitFull("tunnel.down", [2]string{name + " : tunnel hors ligne", name + ": tunnel offline"},
+					[2]string{detail, detail}, iid, iid, J{"detail": h.Detail})
+			} else {
+				webhookEmitFull("tunnel.up", [2]string{name + " : tunnel rétabli", name + ": tunnel restored"},
+					[2]string{"Les tunnels de frpc sont de nouveau en ligne.", "The frpc tunnels are back online."}, iid, iid, nil)
+			}
+		}
+	}
+}
+
+// tunnelDisplayName : nom affiché d'une instance (surnom, sinon son service).
+// tunnelDisplayName: display name of an instance (nickname, otherwise its service).
+func tunnelDisplayName(iid string) string {
+	if name := str(nicknames(), iid, ""); name != "" {
+		return name
+	}
+	if inst := getInstance(iid); inst != nil && inst.Service != "" {
+		return inst.Service
+	}
+	return iid
+}
+
 func webhookMonitorLoop() {
 	time.Sleep(10 * time.Second)
 	seen, pending := map[string]bool{}, map[string]bool{}
+	tunnelSeen, tunnelPending := map[string]string{}, map[string]string{}
 	var lastUpdates time.Time
 	for {
 		func() {
@@ -611,6 +670,7 @@ func webhookMonitorLoop() {
 			}()
 			if len(webhooksActive()) > 0 {
 				webhookInstanceEvents(detectFrp(false), seen, pending)
+				webhookTunnelEvents(tunnelHealthSnapshot(), tunnelSeen, tunnelPending)
 				if time.Since(lastUpdates) >= webhookUpdateEvery {
 					lastUpdates = time.Now()
 					webhookCheckUpdates()
@@ -618,6 +678,8 @@ func webhookMonitorLoop() {
 			} else {
 				clear(seen)
 				clear(pending)
+				clear(tunnelSeen)
+				clear(tunnelPending)
 			}
 		}()
 		time.Sleep(webhookMonitorTick)

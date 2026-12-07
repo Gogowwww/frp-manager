@@ -168,6 +168,7 @@ func main() {
 	go siteCertRenewLoop()
 	go webhookWorker()
 	go webhookMonitorLoop()
+	go tunnelHealthLoop()
 	go statsLoop()
 	go netStatsLoop()
 	webhookEmit("panel.started", [2]string{"Panel démarré", "Panel started"},

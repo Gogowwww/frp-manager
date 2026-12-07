@@ -88,7 +88,7 @@ func init() {
 		canView := userCan(u, "instances.view")
 		insts, nicks := map[string]J{}, map[string]any{}
 		if canView {
-			insts = filterInstances(detectFrp(false), u)
+			insts = withTunnelHealth(filterInstances(detectFrp(false), u))
 			nicks = filterInstances(nicknames(), u)
 		}
 		boot := J{"instances": insts, "in_docker": inDocker, "standalone": standalone, "nicknames": nicks,
@@ -97,11 +97,11 @@ func init() {
 	}))
 
 	route("GET /api/detect", "api_detect", perm(P("instances.view"), func(c *Ctx) {
-		c.JSON(J{"ok": true, "instances": filterInstances(detectFrp(true), c.currentUser()), "in_docker": inDocker, "standalone": standalone})
+		c.JSON(J{"ok": true, "instances": withTunnelHealth(filterInstances(detectFrp(true), c.currentUser())), "in_docker": inDocker, "standalone": standalone})
 	}))
 
 	route("GET /api/status", "api_status", perm(P("instances.view"), func(c *Ctx) {
-		insts := filterInstances(detectFrp(false), c.currentUser())
+		insts := withTunnelHealth(filterInstances(detectFrp(false), c.currentUser()))
 		st := loadState()
 		c.JSON(J{"ok": true, "instances": insts, "installed_version": frpInstalledVersion(), "last_update_check": st["last_update_check"]})
 	}))
@@ -1978,7 +1978,7 @@ func wsStatus(c *Ctx) {
 			return
 		}
 		changed := statusChangedChan()
-		data, err := json.Marshal(J{"instances": filterInstances(detectFrp(false), u), "in_docker": inDocker, "standalone": standalone})
+		data, err := json.Marshal(J{"instances": withTunnelHealth(filterInstances(detectFrp(false), u)), "in_docker": inDocker, "standalone": standalone})
 		if err == nil && string(data) != last {
 			if conn.Write(ctx, websocket.MessageText, data) != nil {
 				return
