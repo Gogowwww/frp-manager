@@ -645,3 +645,58 @@ func TestCreateInstanceStandalone(t *testing.T) {
 		t.Fatalf("configs sans service en mode autonome : %v", r)
 	}
 }
+
+// Une config frpc sans unité reste une config sans service, même quand un
+// service frps existe : elle ne doit pas devenir une instance « frpc » dont le
+// service n'existe pas, et doit rester proposée à l'adoption.
+// An frpc config without a unit stays a config without a service, even when an
+// frps service exists: it must not become an "frpc" instance whose service does
+// not exist, and must stay offered for adoption.
+func TestConfigWithoutUnitStaysOrphan(t *testing.T) {
+	systemdEnv(t)
+	// Le test décrit le mode systemd, même lancé depuis un conteneur.
+	// The test describes systemd mode, even when run from a container.
+	savedInDocker, savedDockerEnv := inDocker, dockerEnv
+	inDocker, dockerEnv = false, false
+	t.Cleanup(func() { inDocker, dockerEnv = savedInDocker, savedDockerEnv })
+	os.WriteFile(filepath.Join(frpConfDir, "frps-sys1.toml"), []byte("bindPort = 7100\n"), 0o600)
+	orphan := filepath.Join(frpConfDir, "frpc-manuel.toml")
+	os.WriteFile(orphan, []byte(testClientConf), 0o600)
+	os.WriteFile(unitDir+"frps-sys1.service", []byte("[Unit]\n"), 0o644)
+
+	savedSocket := dockerSocket
+	dockerSocket = filepath.Join(t.TempDir(), "absent.sock")
+	t.Cleanup(func() { dockerSocket = savedSocket })
+	execCmd = func(args []string, _ time.Duration, _ *string) (bool, string, string) {
+		switch {
+		case len(args) > 1 && args[1] == "list-unit-files":
+			return true, "frps-sys1.service disabled\n", ""
+		case len(args) > 1 && args[1] == "show":
+			return true, "Id=frps-sys1.service\nExecStart={ path=/usr/local/bin/frps ; argv[]=/usr/local/bin/frps -c " +
+				filepath.Join(frpConfDir, "frps-sys1.toml") + " ; }\n\n", ""
+		}
+		return true, "", ""
+	}
+
+	insts := buildInstances()
+	if insts["frps-sys1"] == nil {
+		t.Fatalf("service frps-sys1 non découvert : %v", insts)
+	}
+	for iid := range insts {
+		if strings.HasPrefix(iid, "frpc") {
+			t.Fatalf("config frpc sans unité devenue une instance : %s", iid)
+		}
+	}
+	instancesMu.Lock()
+	instancesMap = insts
+	instancesMu.Unlock()
+	t.Cleanup(func() {
+		instancesMu.Lock()
+		instancesMap = map[string]*Instance{}
+		instancesMu.Unlock()
+	})
+	orphans := FR.orphanConfigs()
+	if len(orphans) != 1 || orphans[0]["id"] != "frpc-manuel" || orphans[0]["config_path"] != orphan {
+		t.Fatalf("orphelins : %v", orphans)
+	}
+}

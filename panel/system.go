@@ -933,26 +933,6 @@ func buildInstances() map[string]*Instance {
 				instances[iid] = &Instance{ID: iid, Type: binType, Source: "systemd", Binary: b, Version: version,
 					Config: conf, Service: iid, Log: frpLogFile(conf, iid)}
 			}
-		} else if bin != "" {
-			// Programme sans service systemd : une instance par config existante,
-			// sauf celles dont le service a été supprimé depuis le tableau de bord.
-			dismissed := map[string]bool{}
-			for _, d := range stringList(cfg()["dismissed_configs"]) {
-				dismissed[d] = true
-			}
-			i := 0
-			for _, conf := range configs {
-				if dismissed[conf] {
-					continue
-				}
-				iid := binType
-				if i > 0 {
-					iid = fmt.Sprintf("%s%d", binType, i+1)
-				}
-				i++
-				instances[iid] = &Instance{ID: iid, Type: binType, Source: "systemd", Binary: bin, Version: version,
-					Config: conf, Service: iid, Log: filepath.Join(frpLogDir, iid+".log")}
-			}
 		}
 	}
 	// Ajouter les conteneurs Docker (sans doublon avec les instances systemd)
