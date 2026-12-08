@@ -871,7 +871,7 @@ func init() {
 		}
 		payload, _ := json.Marshal(flow)
 		http.SetCookie(c.W, &http.Cookie{Name: oidcFlowCookie, Value: signValue("frpm-oidc-flow", payload), MaxAge: oidcFlowMaxAge,
-			HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: sessionCookieSecure, Path: "/auth/oidc"})
+			HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: c.cookieSecure(), Path: "/auth/oidc"})
 		c.W.Header().Set("Cache-Control", "no-store")
 		c.Redirect(base + sep + params.Encode())
 	})

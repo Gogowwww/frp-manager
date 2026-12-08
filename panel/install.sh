@@ -148,6 +148,31 @@ if [[ ! -f "$BINARY" ]]; then
         || error "$(m "Téléchargement du programme échoué." "Program download failed.")"
     fetch "$BASE_URL/SHA256SUMS" "$TMP_DIR/SHA256SUMS" \
         || error "$(m "Téléchargement des sommes échoué." "Checksums download failed.")"
+    # Signature Ed25519 des sommes (même clé que le panel, updates.go) : elle
+    # couvre le binaire, alors qu'un simple SHA-256 venait de la même origine.
+    # Vérifiée quand openssl sait le faire ; les vieux OpenSSL sans -rawin ou
+    # sans Ed25519 laissent l'installation sur HTTPS + SHA-256, avec un avertissement.
+    # Ed25519 signature of the sums (same key as the panel, updates.go): it covers
+    # the binary, whereas a plain SHA-256 came from the same origin. Checked when
+    # openssl supports it; old OpenSSL without -rawin or Ed25519 fall back to
+    # HTTPS + SHA-256, with a warning.
+    fetch "$BASE_URL/SHA256SUMS.sig" "$TMP_DIR/SHA256SUMS.sig" 2>/dev/null || true
+    if [[ -s "$TMP_DIR/SHA256SUMS.sig" ]] && command -v openssl &>/dev/null && command -v base64 &>/dev/null; then
+        UPDATE_KEY_B64="sD/jPXL5m8sbt8sg7qYt279ut70gvcdqzeBjUvtKLxI="
+        {
+            printf '%s\n' '-----BEGIN PUBLIC KEY-----'
+            { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf '%s' "$UPDATE_KEY_B64" | base64 -d; } | base64
+            printf '%s\n' '-----END PUBLIC KEY-----'
+        } > "$TMP_DIR/update-key.pem"
+        if openssl pkeyutl -verify -pubin -inkey "$TMP_DIR/update-key.pem" -rawin \
+                -in "$TMP_DIR/SHA256SUMS" -sigfile "$TMP_DIR/SHA256SUMS.sig" >/dev/null 2>&1; then
+            ok "$(m "Signature Ed25519 des sommes vérifiée." "Ed25519 checksum signature verified.")"
+        elif openssl pkeyutl -help 2>&1 | grep -q -- '-rawin'; then
+            error "$(m "Signature Ed25519 des sommes invalide : installation annulée." "Invalid Ed25519 checksum signature: installation cancelled.")"
+        else
+            warn "$(m "OpenSSL ne vérifie pas Ed25519 : sommes contrôlées par SHA-256 seulement." "OpenSSL cannot verify Ed25519: checksums checked by SHA-256 only.")"
+        fi
+    fi
     expected="$(awk -v name="frp-manager-linux-$ARCH" '{ n=$2; sub(/^\*/, "", n); if (n == name) { print $1; exit } }' "$TMP_DIR/SHA256SUMS")"
     [[ -n "$expected" ]] || error "$(m "Somme absente pour cette architecture." "Checksum missing for this architecture.")"
     actual="$(sha256sum "$TMP_DIR/frp-manager" | awk '{ print $1 }')"

@@ -372,7 +372,7 @@ func (c *Ctx) loginLinkPage(token string) {
 	exp := time.Now().Add(loginLinkTTL).Unix()
 	payload, _ := json.Marshal(J{"id": id, "nonce": nonce, "exp": exp})
 	http.SetCookie(c.W.ResponseWriter, &http.Cookie{Name: loginLinkCookie, Value: signValue("loginlink", payload),
-		Path: loginLinkCookiePath, HttpOnly: true, Secure: sessionCookieSecure,
+		Path: loginLinkCookiePath, HttpOnly: true, Secure: c.cookieSecure(),
 		SameSite: http.SameSiteStrictMode, MaxAge: int(loginLinkTTL.Seconds())})
 
 	rec, _ := mapv(cfg(), loginLinksKey)[id].(map[string]any)
@@ -442,7 +442,7 @@ func (c *Ctx) loginLinkSubmit() {
 	// La preuve a servi : le cookie disparaît.
 	// The proof has been used: the cookie goes away.
 	http.SetCookie(c.W.ResponseWriter, &http.Cookie{Name: loginLinkCookie, Value: "", Path: loginLinkCookiePath,
-		MaxAge: -1, HttpOnly: true, Secure: sessionCookieSecure, SameSite: http.SameSiteStrictMode})
+		MaxAge: -1, HttpOnly: true, Secure: c.cookieSecure(), SameSite: http.SameSiteStrictMode})
 
 	// La session précédente de ce navigateur, si elle existait, sort du registre.
 	// This browser's previous session, if any, leaves the registry.

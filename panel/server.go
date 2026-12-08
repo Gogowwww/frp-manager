@@ -23,6 +23,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"sort"
@@ -167,9 +168,27 @@ func (c *Ctx) Redirect(url string) {
 // redirect URI, HSTS).
 func (c *Ctx) scheme() string { return requestScheme(c.R, trustedProxyPrefixes()) }
 
+// publicHost : Host de la requête s'il est syntaxiquement valide, sinon
+// « localhost ». Un Host tordu ne doit pas entrer dans une URL (lien de
+// connexion, retour OIDC) ni dans un en-tête (CSP).
+// publicHost: the request's Host when syntactically valid, otherwise
+// "localhost". A malformed Host must not reach a URL (sign-in link, OIDC
+// redirect) or a header (CSP).
+func (c *Ctx) publicHost() string {
+	h := c.R.Host
+	if h == "" || len(h) > 255 || strings.ContainsAny(h, " \t\r\n\"'<>\\/;,") {
+		return "localhost"
+	}
+	u, err := url.Parse("http://" + h)
+	if err != nil || u.Host != h || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "localhost"
+	}
+	return h
+}
+
 // externalURL : adresse absolue d'un chemin du panel (url_for(..., _external=True)).
 func (c *Ctx) externalURL(p string) string {
-	return c.scheme() + "://" + c.R.Host + p
+	return c.scheme() + "://" + c.publicHost() + p
 }
 
 type J = map[string]any
@@ -249,14 +268,22 @@ func (c *Ctx) beforeHeaders() {
 	if c.nonce != "" {
 		scriptSrc = "'self' 'nonce-" + c.nonce + "'"
 	}
-	host := c.R.Host
+	host := c.publicHost()
+	connectSrc := "'self' wss://" + host
+	// Page servie en HTTP : le WebSocket en clair est le seul possible. En
+	// HTTPS, ws:// serait bloqué comme contenu mixte : ne pas l'autoriser.
+	// Page served over HTTP: the cleartext WebSocket is the only option. Over
+	// HTTPS, ws:// would be blocked as mixed content: do not allow it.
+	if c.scheme() == "http" {
+		connectSrc += " ws://" + host
+	}
 	setDefault("Content-Security-Policy", strings.Join([]string{
 		"default-src 'self'",
 		"script-src " + scriptSrc,
 		"style-src 'self' 'unsafe-inline'",
 		"font-src 'self'",
 		"img-src 'self' data:",
-		"connect-src 'self' wss://" + host + " ws://" + host,
+		"connect-src " + connectSrc,
 		"object-src 'none'",
 		"base-uri 'none'",
 		"form-action 'self'",
@@ -265,6 +292,9 @@ func (c *Ctx) beforeHeaders() {
 	setDefault("X-Content-Type-Options", "nosniff")
 	setDefault("X-Frame-Options", "DENY")
 	setDefault("Referrer-Policy", "no-referrer")
+	setDefault("Cross-Origin-Opener-Policy", "same-origin")
+	setDefault("Cross-Origin-Resource-Policy", "same-origin")
+	setDefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 	// HSTS : seulement en HTTPS, et sur demande (un certificat auto-signé ou un
 	// retour en HTTP rendraient le nom inaccessible au navigateur).
 	// HSTS: HTTPS only, and on demand (a self-signed certificate or a switch back
@@ -366,6 +396,14 @@ const sessionCookie = "session"
 
 var sessionCookieSecure bool
 
+// cookieSecure : cookie marqué Secure dès que la requête arrive en HTTPS, y
+// compris derrière un proxy de confiance (X-Forwarded-Proto), sans dépendre du
+// réglage global cookie_secure.
+// cookieSecure: cookie marked Secure as soon as the request arrives over HTTPS,
+// including behind a trusted proxy (X-Forwarded-Proto), without depending on the
+// global cookie_secure setting.
+func (c *Ctx) cookieSecure() bool { return sessionCookieSecure || c.scheme() == "https" }
+
 type session struct {
 	data      map[string]any
 	modified  bool
@@ -464,7 +502,7 @@ func (s *session) save(c *Ctx) {
 	if len(s.data) == 0 {
 		if s.had && s.modified {
 			http.SetCookie(c.W.ResponseWriter, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
-				HttpOnly: true, Secure: sessionCookieSecure, SameSite: http.SameSiteLaxMode})
+				HttpOnly: true, Secure: c.cookieSecure(), SameSite: http.SameSiteLaxMode})
 		}
 		return
 	}
@@ -474,7 +512,7 @@ func (s *session) save(c *Ctx) {
 	exp := time.Now().Add(sessionLifetime())
 	payload, _ := json.Marshal(map[string]any{"d": s.data, "e": exp.Unix(), "p": s.permanent})
 	ck := &http.Cookie{Name: sessionCookie, Value: signValue("session", payload), Path: "/",
-		HttpOnly: true, Secure: sessionCookieSecure, SameSite: http.SameSiteLaxMode}
+		HttpOnly: true, Secure: c.cookieSecure(), SameSite: http.SameSiteLaxMode}
 	if s.permanent {
 		ck.Expires = exp
 	}
