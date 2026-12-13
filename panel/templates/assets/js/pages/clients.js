@@ -86,65 +86,84 @@ const tunnelColor = (index) => `var(--chart-${(index % TUNNEL_COLORS) + 1})`;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SPARK_W = 160;
 const SPARK_H = 40;
-const SPARK_LEN = 30;
-const SPARK_MS = 1600;
+const SPARK_LEN = 30; // cinq minutes, un point toutes les dix secondes / five minutes, one point every ten seconds
+const MAX_GAP = 60; // onglet en veille : l'écart ne donne plus de débit / sleeping tab: the gap no longer gives a rate
 
-/** L'API frps ne donne que des cumuls du jour : la forme des courbes est donc
- *  simulée à partir du poids de chaque tunnel. Les séries vivent hors du DOM
- *  pour survivre au rafraîchissement de dix secondes.
- *  The frps API only exposes daily totals: the curves' shape is simulated from
- *  each tunnel's share. Series live outside the DOM so they survive the
- *  ten-second refresh. */
+/** Clé stable d'un client et d'un de ses tunnels, d'un rendu à l'autre.
+ *  Stable key for a client and one of its tunnels, across renders. */
+const clientKey = (c) => [S.iid, c.clientID, c.user, c.ip, c.hostname].filter(Boolean).join('\u0000');
+const tunnelKey = (c, p) => [clientKey(c), p.name, p.type].join('\u0000');
+
+/** L'API frps ne donne que des cumuls du jour. La page les relit toutes les
+ *  dix secondes : l'écart entre deux relevés est le débit réel du tunnel. Les
+ *  séries vivent hors du DOM pour survivre au rafraîchissement.
+ *  The frps API only exposes daily totals. The page reads them again every ten
+ *  seconds: the difference between two readings is the tunnel's real rate.
+ *  Series live outside the DOM so they survive the refresh. */
 const sparks = new Map();
 let sparkSeq = 0;
-let sparkTimer = null;
+
+/** Débit depuis le relevé précédent ; un compteur remis à zéro vaut zéro.
+ *  Rate since the previous reading; a counter back to zero is worth zero. */
+const counterDelta = (cur, prev) => (cur >= prev ? cur - prev : 0);
+
+/** Met à jour la série de chaque tunnel depuis le dernier relevé de l'API.
+ *  Updates each tunnel's series from the latest API reading. */
+function readTraffic(frps) {
+  if (!frps || !frps.reachable) return;
+  const now = Date.now();
+  const seen = new Set();
+  for (const c of frps.clients || []) {
+    for (const p of c.ports || []) {
+      const key = tunnelKey(c, p);
+      seen.add(key);
+      const rx = Number(p.todayIn) || 0;
+      const tx = Number(p.todayOut) || 0;
+      const state = sparks.get(key);
+      if (!state) {
+        sparks.set(key, { points: [], prevIn: rx, prevOut: tx, prevAt: now, down: 0, up: 0 });
+        continue;
+      }
+      const elapsed = (now - state.prevAt) / 1000;
+      // Compteurs remis à zéro (minuit, reconnexion) ou onglet en veille :
+      // la série repart de zéro plutôt que d'inventer un débit.
+      // Counters back to zero (midnight, reconnect) or a sleeping tab: the
+      // series starts over instead of inventing a rate.
+      if (rx < state.prevIn || tx < state.prevOut || elapsed <= 0 || elapsed > MAX_GAP) {
+        state.points = [];
+        state.down = 0;
+        state.up = 0;
+      } else if (elapsed >= 1) {
+        // Deux relevés trop rapprochés (clic sur Actualiser) ne donnent pas
+        // un débit fiable : les compteurs avancent, la courbe ne bouge pas.
+        // Two readings too close together (Refresh click) do not give a
+        // reliable rate: the counters move on, the curve does not.
+        // Sans connexion active, le trafic du jour peut encore bouger (fin de
+        // connexion) : la courbe reste à zéro, elle n'affirme aucune activité.
+        // With no active connection, today's traffic may still move (connection
+        // ending): the curve stays at zero, it claims no activity.
+        const active = (Number(p.connections) || 0) > 0;
+        const down = counterDelta(rx, state.prevIn) / elapsed;
+        const up = counterDelta(tx, state.prevOut) / elapsed;
+        state.points.push({ down: active ? down : 0, up: active ? up : 0 });
+        if (state.points.length > SPARK_LEN) state.points.shift();
+        state.down = active ? down : 0;
+        state.up = active ? up : 0;
+      }
+      state.prevIn = rx;
+      state.prevOut = tx;
+      state.prevAt = now;
+    }
+  }
+  // Un tunnel disparu (client déconnecté) n'a plus de série.
+  // A disappeared tunnel (client offline) has no series left.
+  for (const key of [...sparks.keys()]) if (!seen.has(key)) sparks.delete(key);
+}
 
 function svgEl(tag, attrs = {}) {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
   return el;
-}
-
-/** Générateur pseudo-aléatoire déterministe : une courbe commencée garde son
- *  allure d'un rendu à l'autre.
- *  Deterministic PRNG so a started curve keeps its shape between renders. */
-function seededRandom(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function hashKey(key) {
-  let hash = 2166136261;
-  for (let i = 0; i < key.length; i += 1) {
-    hash ^= key.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
-const clampSpark = (value) => Math.max(0.03, Math.min(1, value));
-
-function sparkState(key, intensity, active) {
-  let state = sparks.get(key);
-  if (!state) {
-    const rnd = seededRandom(hashKey(key));
-    let value = Math.max(0.12, intensity * 0.7);
-    const points = [];
-    for (let i = 0; i < SPARK_LEN; i += 1) {
-      value = clampSpark(value + (intensity - value) * 0.3 + (rnd() - 0.5) * 0.3);
-      points.push(value);
-    }
-    state = { points: active ? points : Array(SPARK_LEN).fill(0.03), intensity, active, rnd };
-    sparks.set(key, state);
-  }
-  state.intensity = intensity;
-  state.active = active;
-  return state;
 }
 
 /** Chemin lissé (cubiques par les milieux) et point final, dans le viewBox.
@@ -167,25 +186,17 @@ function sparkPath(points, closed) {
   return { d, last: coords[coords.length - 1] };
 }
 
-function drawSpark(svg) {
-  const state = sparks.get(svg.dataset.spark);
-  if (!state) return;
-  const line = sparkPath(state.points, false);
-  svg.querySelector('.client-spark-line').setAttribute('d', line.d);
-  svg.querySelector('.client-spark-area').setAttribute('d', sparkPath(state.points, true).d);
-  const dot = svg.querySelector('.client-spark-dot');
-  dot.setAttribute('cx', line.last[0].toFixed(2));
-  dot.setAttribute('cy', line.last[1].toFixed(2));
-}
+const formatRate = (value) => `${formatBytes(value)}/s`;
 
-/** Mini-courbe en direct d'un tunnel : aire translucide et trait à sa couleur.
- *  Live sparkline for one tunnel: translucent area and a stroke in its colour. */
-function sparkline(key, intensity, active, color) {
-  sparkState(key, intensity, active);
+/** Courbe du débit mesuré d'un tunnel : aire translucide et trait à sa couleur.
+ *  Measured throughput curve for one tunnel: translucent area and stroke in
+ *  its colour. */
+function sparkline(points, scale, color) {
+  const values = points.map((p) => Math.min(1, (p.down + p.up) / Math.max(1, scale)));
   const gradId = `client-spark-grad-${sparkSeq++}`;
   const svg = svgEl('svg', {
     class: 'client-tunnel-spark', viewBox: `0 0 ${SPARK_W} ${SPARK_H}`,
-    preserveAspectRatio: 'none', 'aria-hidden': 'true', 'data-spark': key,
+    preserveAspectRatio: 'none', 'aria-hidden': 'true',
   });
   const defs = svgEl('defs');
   const gradient = svgEl('linearGradient', { id: gradId, x1: '0', y1: '0', x2: '0', y2: '1' });
@@ -195,75 +206,75 @@ function sparkline(key, intensity, active, color) {
   bottom.style.stopColor = color;
   gradient.append(top, bottom);
   defs.append(gradient);
-  const area = svgEl('path', { class: 'client-spark-area', fill: `url(#${gradId})` });
-  const line = svgEl('path', { class: 'client-spark-line' });
-  line.style.stroke = color;
-  const dot = svgEl('circle', { class: 'client-spark-dot', r: '2.6' });
-  dot.style.fill = color;
-  svg.append(defs, area, line, dot);
-  drawSpark(svg);
-  return svg;
-}
-
-function tickSparks() {
-  document.querySelectorAll('.client-tunnel-spark').forEach((svg) => {
-    const state = sparks.get(svg.dataset.spark);
-    if (!state) return;
-    const last = state.points[state.points.length - 1];
-    const burst = state.rnd() > 0.93 ? 0.22 : 0;
-    const next = state.active
-      ? clampSpark(last + (state.intensity - last) * 0.28 + (state.rnd() - 0.5) * 0.2 + burst)
-      : 0.03;
-    state.points.push(next);
-    state.points.shift();
-    drawSpark(svg);
+  const line = sparkPath(values, false);
+  const area = svgEl('path', { class: 'client-spark-area', fill: `url(#${gradId})`, d: sparkPath(values, true).d });
+  const stroke = svgEl('path', { class: 'client-spark-line', d: line.d });
+  stroke.style.stroke = color;
+  const dot = svgEl('circle', {
+    class: 'client-spark-dot', r: '2.6',
+    cx: line.last[0].toFixed(2), cy: line.last[1].toFixed(2),
   });
-}
-
-function startSparks() {
-  if (sparkTimer || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  sparkTimer = setInterval(tickSparks, SPARK_MS);
+  dot.style.fill = color;
+  svg.append(defs, area, stroke, dot);
+  return svg;
 }
 
 /** Détail du trafic de chaque tunnel du client, du plus gros au plus petit.
  *  Traffic details for each of the client's tunnels, biggest first. */
-function tunnelDetails(c, clientKey) {
+function tunnelDetails(c) {
   const ports = c.ports || [];
   if (!ports.length) return null;
   const traffic = (p) => (p.todayIn || 0) + (p.todayOut || 0);
   // La couleur suit l'ordre de l'API : elle ne change pas quand le tri bouge.
   // The colour follows the API order: it does not move when the sort does.
-  const entries = ports.map((port, index) => ({ port, color: tunnelColor(index) }));
+  const entries = ports.map((port, index) => ({
+    port, color: tunnelColor(index), state: sparks.get(tunnelKey(c, port)),
+  }));
   entries.sort((a, b) => {
     if (traffic(a.port) !== traffic(b.port)) return traffic(b.port) - traffic(a.port);
     if (a.port.name !== b.port.name) return a.port.name < b.port.name ? -1 : 1;
     return a.port.type < b.port.type ? -1 : 1;
   });
   const total = entries.reduce((sum, { port }) => sum + traffic(port), 0);
-  const max = entries.reduce((top, { port }) => Math.max(top, traffic(port)), 0);
+  // Une seule échelle pour tous les tunnels : les hauteurs se comparent.
+  // One scale for every tunnel: the heights can be compared.
+  let scale = 1;
+  for (const { state } of entries) {
+    if (!state) continue;
+    for (const point of state.points) scale = Math.max(scale, point.down + point.up);
+  }
+  const live = entries.some(({ port }) => (Number(port.connections) || 0) > 0);
   return h('div', { class: 'client-tunnels' },
     h('div', { class: 'client-tunnels-head' },
       h('div', { class: 'client-tunnels-title' }, icon('network'), t('clients.tunnelTraffic')),
       h('div', { class: 'client-tunnels-meta' },
-        total > 0
+        live
           ? h('span', { class: 'client-live', title: t('clients.tunnelLiveHint') },
             h('span', { class: 'client-live-dot dot-pulse' }), t('clients.tunnelLive'))
           : null,
         h('span', { class: 'client-tunnels-total' }, t('clients.tunnelTotal', { total: formatBytes(total) })))),
     h('div', { class: 'client-tunnel-list' },
-      entries.map(({ port: p, color }) => {
-        const value = traffic(p);
-        const active = value > 0;
-        const intensity = active ? 0.25 + 0.75 * Math.sqrt(value / (max || 1)) : 0.03;
+      entries.map(({ port: p, color, state }) => {
+        const active = (Number(p.connections) || 0) > 0;
+        let middle = null;
+        if (!active) {
+          middle = h('span', { class: 'client-tunnel-idle' }, t('clients.tunnelIdle'));
+        } else if (!state || state.points.length < 2) {
+          middle = h('span', { class: 'client-tunnel-idle' }, t('clients.tunnelMeasuring'));
+        } else {
+          middle = h('div', { class: 'client-tunnel-chart' },
+            sparkline(state.points, scale, color),
+            h('span', { class: 'client-tunnel-rate' },
+              h('span', null, `↓ ${formatRate(state.down)}`),
+              h('span', null, `↑ ${formatRate(state.up)}`)));
+        }
         return h('div', { class: 'client-tunnel' },
           h('div', { class: 'client-tunnel-name' },
             h('span', { class: 'client-tunnel-dot', style: { background: color }, 'aria-hidden': 'true' }),
             h('span', { class: 'mono' }, p.name),
             badge(p.type),
             p.where ? h('span', { class: 'muted mono' }, p.where) : null),
-          active
-            ? sparkline(`${clientKey}|${p.name}|${p.type}`, intensity, active, color)
-            : h('span', { class: 'client-tunnel-idle' }, t('clients.tunnelIdle')),
+          middle,
           h('div', { class: 'client-tunnel-stats' },
             trafficLine('download', p.todayIn, t('clients.received')),
             trafficLine('upload', p.todayOut, t('clients.sent'), true),
@@ -362,12 +373,9 @@ function table(frps) {
         title: new Date(c.lastConnected * 1000).toLocaleString(),
       }, ago(Math.round(now - c.lastConnected)))
       : h('td', { class: 'client-last-cell muted', 'data-label': t('clients.col.last') }, '—');
-    const key = [S.iid, c.clientID, c.user, c.ip, c.hostname].filter(Boolean).join('\u0000');
-    // Clé DOM sans NUL : les attributs data-* n'acceptent pas ce caractère.
-    // DOM key without NUL: data-* attributes do not accept that character.
-    const sparkKey = key.replace(/\u0000/g, '|');
+    const key = clientKey(c);
     const expanded = S.expanded.has(key);
-    const details = tunnelDetails(c, sparkKey);
+    const details = tunnelDetails(c);
     const detailId = `client-detail-${index}`;
     const detail = details
       ? h('tr', { class: 'client-detail-row', id: detailId, hidden: !expanded },
@@ -470,15 +478,13 @@ export default {
       S.els.body));
 
     await load();
-    startSparks();
     S.timer = setInterval(load, POLL_MS);
   },
 
   unmount() {
     clearInterval(S.timer);
     S.timer = null;
-    clearInterval(sparkTimer);
-    sparkTimer = null;
+    sparks.clear();
     S.expanded.clear();
     S.els = {};
   },
@@ -527,6 +533,7 @@ async function load() {
     const d = await api('/api/clients');
     if (seq !== loadSeq || !S.els.body) return;
     S.frps = (d.frps || []).find((f) => f.iid === S.iid) || null;
+    readTraffic(S.frps);
     render();
   } catch (e) {
     if (seq === loadSeq) toastError(e);
