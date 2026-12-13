@@ -149,30 +149,40 @@ if [[ ! -f "$BINARY" ]]; then
     fetch "$BASE_URL/SHA256SUMS" "$TMP_DIR/SHA256SUMS" \
         || error "$(m "Téléchargement des sommes échoué." "Checksums download failed.")"
     # Signature Ed25519 des sommes (même clé que le panel, updates.go) : elle
-    # couvre le binaire, alors qu'un simple SHA-256 venait de la même origine.
-    # Vérifiée quand openssl sait le faire ; les vieux OpenSSL sans -rawin ou
-    # sans Ed25519 laissent l'installation sur HTTPS + SHA-256, avec un avertissement.
+    # couvre le binaire, alors qu'un simple SHA-256 vient de la même origine.
+    # Obligatoire : sans signature, ou si OpenSSL ne peut pas la vérifier,
+    # l'installation s'arrête (aucun repli silencieux vers le seul SHA-256).
     # Ed25519 signature of the sums (same key as the panel, updates.go): it covers
-    # the binary, whereas a plain SHA-256 came from the same origin. Checked when
-    # openssl supports it; old OpenSSL without -rawin or Ed25519 fall back to
-    # HTTPS + SHA-256, with a warning.
-    fetch "$BASE_URL/SHA256SUMS.sig" "$TMP_DIR/SHA256SUMS.sig" 2>/dev/null || true
-    if [[ -s "$TMP_DIR/SHA256SUMS.sig" ]] && command -v openssl &>/dev/null && command -v base64 &>/dev/null; then
-        UPDATE_KEY_B64="sD/jPXL5m8sbt8sg7qYt279ut70gvcdqzeBjUvtKLxI="
-        {
-            printf '%s\n' '-----BEGIN PUBLIC KEY-----'
-            { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf '%s' "$UPDATE_KEY_B64" | base64 -d; } | base64
-            printf '%s\n' '-----END PUBLIC KEY-----'
-        } > "$TMP_DIR/update-key.pem"
-        if openssl pkeyutl -verify -pubin -inkey "$TMP_DIR/update-key.pem" -rawin \
-                -in "$TMP_DIR/SHA256SUMS" -sigfile "$TMP_DIR/SHA256SUMS.sig" >/dev/null 2>&1; then
-            ok "$(m "Signature Ed25519 des sommes vérifiée." "Ed25519 checksum signature verified.")"
-        elif openssl pkeyutl -help 2>&1 | grep -q -- '-rawin'; then
-            error "$(m "Signature Ed25519 des sommes invalide : installation annulée." "Invalid Ed25519 checksum signature: installation cancelled.")"
-        else
-            warn "$(m "OpenSSL ne vérifie pas Ed25519 : sommes contrôlées par SHA-256 seulement." "OpenSSL cannot verify Ed25519: checksums checked by SHA-256 only.")"
-        fi
-    fi
+    # the binary, whereas a plain SHA-256 comes from the same origin. Mandatory:
+    # without the signature, or if OpenSSL cannot verify it, the install stops
+    # (no silent fallback to the plain SHA-256).
+    command -v openssl &>/dev/null \
+        || error "$(m "openssl requis pour vérifier la signature Ed25519 de la release." \
+                      "openssl required to verify the release's Ed25519 signature.")"
+    command -v base64 &>/dev/null \
+        || error "$(m "base64 requis pour vérifier la signature Ed25519 de la release." \
+                      "base64 required to verify the release's Ed25519 signature.")"
+    PKEYUTL_HELP="$(openssl pkeyutl -help 2>&1 || true)"
+    [[ "$PKEYUTL_HELP" == *-rawin* ]] \
+        || error "$(m "OpenSSL trop ancien pour vérifier Ed25519 (-rawin absent) : mettez OpenSSL à jour, ou installez le paquet .deb. Installation annulée." \
+                      "OpenSSL too old to verify Ed25519 (-rawin missing): update OpenSSL, or install the .deb package. Installation cancelled.")"
+    fetch "$BASE_URL/SHA256SUMS.sig" "$TMP_DIR/SHA256SUMS.sig" \
+        || error "$(m "Signature Ed25519 absente de la release (SHA256SUMS.sig introuvable) : installation annulée, rien n'a été installé." \
+                      "Ed25519 signature missing from the release (SHA256SUMS.sig not found): installation cancelled, nothing was installed.")"
+    [[ -s "$TMP_DIR/SHA256SUMS.sig" ]] \
+        || error "$(m "Signature Ed25519 vide : installation annulée, rien n'a été installé." \
+                      "Empty Ed25519 signature: installation cancelled, nothing was installed.")"
+    UPDATE_KEY_B64="sD/jPXL5m8sbt8sg7qYt279ut70gvcdqzeBjUvtKLxI="
+    {
+        printf '%s\n' '-----BEGIN PUBLIC KEY-----'
+        { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf '%s' "$UPDATE_KEY_B64" | base64 -d; } | base64
+        printf '%s\n' '-----END PUBLIC KEY-----'
+    } > "$TMP_DIR/update-key.pem"
+    openssl pkeyutl -verify -pubin -inkey "$TMP_DIR/update-key.pem" -rawin \
+            -in "$TMP_DIR/SHA256SUMS" -sigfile "$TMP_DIR/SHA256SUMS.sig" >/dev/null 2>&1 \
+        || error "$(m "Signature Ed25519 des sommes invalide ou invérifiable avec cet OpenSSL : installation annulée, rien n'a été installé." \
+                      "Invalid or unverifiable Ed25519 checksum signature with this OpenSSL: installation cancelled, nothing was installed.")"
+    ok "$(m "Signature Ed25519 des sommes vérifiée." "Ed25519 checksum signature verified.")"
     expected="$(awk -v name="frp-manager-linux-$ARCH" '{ n=$2; sub(/^\*/, "", n); if (n == name) { print $1; exit } }' "$TMP_DIR/SHA256SUMS")"
     [[ -n "$expected" ]] || error "$(m "Somme absente pour cette architecture." "Checksum missing for this architecture.")"
     actual="$(sha256sum "$TMP_DIR/frp-manager" | awk '{ print $1 }')"
