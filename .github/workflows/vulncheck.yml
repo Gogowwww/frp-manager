@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: "1.26.11" # version épinglée (correctifs stdlib) / pinned version (stdlib fixes)
+          go-version: "1.26.12" # version épinglée (correctifs stdlib) / pinned version (stdlib fixes)
       # Deux formats : le texte (corps de l'issue, codes GO-…) et le SARIF
       # (Code scanning). Le code de sortie est conservé sans faire échouer
       # l'étape, pour que l'envoi et l'issue aient toujours lieu.

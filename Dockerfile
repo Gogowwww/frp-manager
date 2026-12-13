@@ -7,9 +7,9 @@
 # --target binaries exporte les binaires des trois architectures (assets de release) :
 #   docker buildx build --target binaries --output type=local,dest=dist/bin .
 
-# Go 1.26.11 : dernier correctif de la branche, épinglé (CVE stdlib).
-# Go 1.26.11: latest patch of the branch, pinned (stdlib CVEs).
-FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS source
+# Go 1.26.12 : dernier correctif de la branche, épinglé (CVE stdlib).
+# Go 1.26.12: latest patch of the branch, pinned (stdlib CVEs).
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS source
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
