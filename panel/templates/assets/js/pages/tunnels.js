@@ -378,8 +378,12 @@ function publicEndpoint(p) {
 
 /** Adresse publique à copier : seulement une vraie adresse (« IP:port » ou un
  *  domaine unique), jamais un texte de remplacement, une plage ou une liste.
+ *  Pour http et https, le domaine est précédé de son protocole (« https://… »)
+ *  pour coller directement une URL.
  *  Public address to copy: only a real address ("IP:port" or a single
- *  domain), never a placeholder text, a range or a list. */
+ *  domain), never a placeholder text, a range or a list.
+ *  For http and https, the domain gets its protocol in front ("https://…")
+ *  so the pasted value is a ready-to-use URL. */
 function publicCopyValue(p) {
   if (p.paused) return '';
   // Plage, quel que soit le type : plusieurs adresses (ou un domaine à {port})
@@ -395,15 +399,17 @@ function publicCopyValue(p) {
     if (/^:\d+$/.test(live)) return S.serverAddr ? joinHostPort(S.serverAddr, live.slice(1)) : '';
     return fixHostPort(live);
   }
-  if (hasDomains(p.type) && p.domains && !p.domains.includes(',')) return p.domains;
+  if (hasDomains(p.type) && p.domains && !p.domains.includes(',')) return `${p.type}://${p.domains}`;
   return '';
 }
 
 /** Adresse cliquable qui la copie ; Entrée et clic ne doivent pas ouvrir la
- *  ligne (le dialogue d'édition) en plus.
+ *  ligne (le dialogue d'édition) en plus. Le texte copié peut différer de
+ *  l'adresse affichée (protocole en tête pour http et https).
  *  Clickable address that copies it; Enter and click must not also open the
- *  row (the edit dialog). */
-function copyAddress(text) {
+ *  row (the edit dialog). The copied text may differ from the shown address
+ *  (protocol in front for http and https). */
+function copyAddress(text, shown = text) {
   const label = t('tunnels.copyAddress', { addr: text });
   return h('button', {
     type: 'button', class: 'route-copy', title: label, 'aria-label': label,
@@ -413,7 +419,7 @@ function copyAddress(text) {
       catch { toast(t('errors.clipboard'), 'error'); }
     },
     onKeydown: (e) => e.stopPropagation(),
-  }, h('span', { class: 'mono' }, breakable(text)), icon('copy'));
+  }, h('span', { class: 'mono' }, breakable(shown)), icon('copy'));
 }
 
 /** Adresse découpée pour un retour à la ligne propre : avant « :port », et dans
@@ -453,7 +459,7 @@ function breakable(text) {
 function route(fromLabel, from, toLabel, to, fromIsText = false, fromCopy = '') {
   return h('div', { class: 'route' }, h('div', { class: 'route-in' },
     h('span', { class: 'route-end' }, h('small', null, fromLabel),
-      fromCopy ? copyAddress(fromCopy) : h('span', { class: fromIsText ? 'route-text' : 'mono', title: from }, fromIsText ? from : breakable(from))),
+      fromCopy ? copyAddress(fromCopy, from) : h('span', { class: fromIsText ? 'route-text' : 'mono', title: from }, fromIsText ? from : breakable(from))),
     h('span', { class: 'route-line', 'aria-hidden': 'true' }),
     h('span', { class: 'route-end' }, h('small', null, toLabel), h('span', { class: 'mono', title: to }, breakable(to)))));
 }

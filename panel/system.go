@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -753,6 +754,7 @@ var (
 	execPathRe       = regexp.MustCompile(`path=([^\s;]+)`)
 	execConfigRe     = regexp.MustCompile(`-c\s+([^\s;]+)`)
 	serverAddrRe     = regexp.MustCompile(`(?m)^\s*(?:serverAddr|server_addr)\s*[=:]\s*["']?([^"'\s#]+)`)
+	frpcServerPortRe = regexp.MustCompile(`(?mi)^\s*["']?(?:serverPort|server_port)["']?\s*[=:]\s*["']?(\d[\d_]*)`)
 )
 
 type unitCfg struct{ name, config string }
@@ -814,6 +816,24 @@ func findAllConfigs(binType string) []string {
 	return found
 }
 
+// frpcServerLabel : « hôte:port » du frps lu dans une config frpc (7000 par
+// défaut si le port manque), vide si aucun serveur n'est renseigné.
+// frpcServerLabel: "host:port" of the frps read from an frpc config (7000 by
+// default when the port is missing), empty if no server is set.
+func frpcServerLabel(text string) string {
+	m := serverAddrRe.FindStringSubmatch(text)
+	if m == nil {
+		return ""
+	}
+	port := 7000
+	if pm := frpcServerPortRe.FindStringSubmatch(text); pm != nil {
+		if n, err := strconv.Atoi(strings.ReplaceAll(pm[1], "_", "")); err == nil && n > 0 && n <= 65535 {
+			port = n
+		}
+	}
+	return net.JoinHostPort(unbracketAddr(m[1]), strconv.Itoa(port))
+}
+
 // frpcConfigured : un serveur est-il renseigné ? install.sh crée partout un
 // frpc.toml avec serverAddr = "" : sans ça, un frpc jamais utilisé compterait.
 func frpcConfigured(p string) bool {
@@ -821,7 +841,7 @@ func frpcConfigured(p string) bool {
 		return false
 	}
 	b, err := os.ReadFile(p)
-	return err == nil && serverAddrRe.Match(b)
+	return err == nil && frpcServerLabel(string(b)) != ""
 }
 
 func stem(p string) string {
@@ -957,26 +977,46 @@ func discover() (map[string]*Instance, map[string]J) {
 	result := map[string]J{}
 	for iid, inst := range instances {
 		if inst.Source == "docker" {
-			result[iid] = J{
+			entry := J{
 				"id": iid, "type": inst.Type, "source": "docker", "container_name": inst.ContainerName,
 				"network_mode": inst.NetworkMode, "image": inst.Image,
 				"binary_path": "docker:" + inst.ContainerName, "binary_found": true,
 				"version": nil, "config_path": nil, "config_exists": false,
 				"service": inst.Service, "log_path": nil, "configured": true,
 			}
+			// Adresse du frps lue dans la config montée du conteneur frpc
+			// frps address read from the frpc container's mounted config
+			if inst.Type == "frpc" {
+				if content, ok := dockerFrpcConfig(inst.ContainerName); ok {
+					if label := frpcServerLabel(content); label != "" {
+						entry["server"] = label
+					}
+				}
+			}
+			result[iid] = entry
 			continue
 		}
 		configured := fileExists(inst.Config)
-		if inst.Type == "frpc" {
-			configured = frpcConfigured(inst.Config)
+		server := ""
+		if inst.Type == "frpc" && inst.Config != "" {
+			if b, err := os.ReadFile(inst.Config); err == nil {
+				server = frpcServerLabel(string(b))
+			}
+			configured = server != ""
 		}
-		result[iid] = J{
+		entry := J{
 			"id": iid, "type": inst.Type, "source": inst.Source,
 			"binary_path": inst.Binary, "binary_found": isExecutable(inst.Binary),
 			"version": nullable(inst.Version), "config_path": nullable(inst.Config),
 			"config_exists": inst.Config != "" && fileExists(inst.Config),
 			"service":       inst.Service, "log_path": inst.Log, "configured": configured,
 		}
+		// Adresse du frps pour le client : affichée sur sa carte du tableau de bord
+		// frps address for the client: shown on its dashboard card
+		if server != "" {
+			entry["server"] = server
+		}
+		result[iid] = entry
 	}
 	return instances, result
 }

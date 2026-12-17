@@ -1134,6 +1134,23 @@ legend.fieldset-title + * { clear: both; }
 
 /* ── Clients : qui est connecté, et les ports que chacun héberge ─────────── */
 .client-table td { vertical-align: top; }
+/* En-têtes de colonne cliquables : le chevron n'apparaît que sur la colonne
+   triée, pour ne pas élargir les colonnes au repos. */
+/* Clickable column headers: the chevron shows only on the sorted column, so
+   columns do not grow at rest. */
+.client-sort-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  max-width: 100%; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; font-weight: inherit; text-align: inherit; cursor: pointer;
+}
+.client-sort-btn:hover { color: var(--text); }
+.client-sort-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+.client-sort-btn.is-active { color: var(--text); }
+.client-sort-btn .icon { flex-shrink: 0; width: 14px; height: 14px; transition: transform .15s ease; }
+.client-sort-btn.is-asc .icon { transform: rotate(180deg); }
+/* Mobile : l'en-tête du tableau est masqué, une barre de tri prend le relais. */
+/* Mobile: the table head is hidden, a sort bar takes over. */
+.client-sort-bar { display: none; }
 /* À 1280 px, une fois les compteurs de trafic remplis, la colonne « Dernière
    connexion » dépassait de 13 px ; un peu moins d'air dans les cellules la
    ramène dans le tableau. */
@@ -1218,6 +1235,13 @@ legend.fieldset-title + * { clear: both; }
   .client-table-wrap { overflow-x: visible; }
   .client-table, .client-table tbody { display: block; width: 100%; }
   .client-table thead { display: none; }
+  .client-sort-bar {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+    padding: 10px var(--space-5); border-bottom: 1px solid var(--border);
+  }
+  .client-sort-bar .select-pill { flex: 1 1 160px; min-width: 0; }
+  .client-sort-bar .select-pill .select { flex: 1; min-width: 0; }
+  .client-sort-bar .btn .icon { transition: transform .15s ease; }
   .client-table tr.client-row {
     display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 14px 16px; padding: 16px var(--space-5); border-top: 1px solid var(--border);

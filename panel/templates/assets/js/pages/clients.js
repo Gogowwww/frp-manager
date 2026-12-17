@@ -13,7 +13,15 @@ import {
 const FRPS_KEY = 'frpm.clients.frps';
 const POLL_MS = 10000;
 
-const S = { iid: '', timer: null, els: {}, expanded: new Set() };
+const S = { iid: '', timer: null, els: {}, expanded: new Set(), sortKey: '', sortDir: '' };
+
+// Colonnes du tableau, dans l'ordre d'affichage, et sens du premier clic.
+// Table columns, in display order, and direction of the first click.
+const COLUMNS = ['client', 'address', 'quality', 'version', 'ports', 'traffic', 'last'];
+const SORT_DEFAULT_DIR = {
+  client: 'asc', address: 'asc', quality: 'asc', version: 'desc',
+  ports: 'desc', traffic: 'desc', last: 'desc',
+};
 
 /** Nom lisible d'un client : son utilisateur frp, sinon son hôte, sinon son identifiant. */
 function clientName(c) {
@@ -351,18 +359,150 @@ function portsCell(c) {
       h('span', { class: 'muted' }, ` ${p.type}`))));
 }
 
+/** Valeur de tri d'un client pour une colonne ; null si elle manque.
+ *  A client's sort value for a column; null when it is missing. */
+function sortValue(c, key) {
+  switch (key) {
+    case 'client': return clientName(c);
+    case 'address': return c.ip || null;
+    case 'quality': {
+      const rtt = c.quality ? Number(c.quality.rtt_ms) : NaN;
+      return Number.isFinite(rtt) ? rtt : null;
+    }
+    case 'version': return c.version || null;
+    case 'ports': return (c.ports || []).length;
+    case 'traffic': return (Number(c.todayIn) || 0) + (Number(c.todayOut) || 0);
+    case 'last': return c.lastConnected > 0 ? c.lastConnected : null;
+    default: return null;
+  }
+}
+
+/** Adresses comparées en nombres pour IPv4, en texte sinon (IPv6, noms).
+ *  Addresses compared as numbers for IPv4, as text otherwise (IPv6, names). */
+function compareAddress(a, b) {
+  const octets = (s) => s.split('.').map(Number);
+  const xa = octets(a);
+  const xb = octets(b);
+  const ipv4 = (xs) => xs.length === 4 && xs.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+  if (ipv4(xa) && ipv4(xb)) {
+    for (let i = 0; i < 4; i += 1) {
+      if (xa[i] !== xb[i]) return xa[i] - xb[i];
+    }
+    return 0;
+  }
+  return a.localeCompare(b, undefined, { numeric: true });
+}
+
+/** Versions frpc comparées nombre par nombre (« 0.72.1 » après « 0.9.0 »).
+ *  frpc versions compared number by number ("0.72.1" after "0.9.0"). */
+function compareVersion(a, b) {
+  const parts = (v) => String(v).replace(/^v/i, '').split(/[^0-9A-Za-z]+/).filter(Boolean);
+  const xa = parts(a);
+  const xb = parts(b);
+  const count = Math.max(xa.length, xb.length);
+  for (let i = 0; i < count; i += 1) {
+    const x = xa[i] ?? '0';
+    const y = xb[i] ?? '0';
+    if (/^\d/.test(x) && /^\d/.test(y)) {
+      if (Number(x) !== Number(y)) return Number(x) - Number(y);
+    } else if (x !== y) {
+      return x < y ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+/** Clients triés selon la colonne choisie ; l'ordre de l'API sert de départ
+ *  et les valeurs absentes restent en fin de liste.
+ *  Clients sorted by the chosen column; the API order is the starting point
+ *  and missing values stay at the end of the list. */
+function sortedClients(clients) {
+  if (!S.sortKey || !S.sortDir) return clients;
+  const collator = new Intl.Collator(getLocale(), { numeric: true, sensitivity: 'base' });
+  const direction = S.sortDir === 'asc' ? 1 : -1;
+  return [...clients].sort((a, b) => {
+    const va = sortValue(a, S.sortKey);
+    const vb = sortValue(b, S.sortKey);
+    if (va == null || vb == null) {
+      if (va == null && vb == null) return 0;
+      return va == null ? 1 : -1;
+    }
+    let cmp;
+    if (S.sortKey === 'address') cmp = compareAddress(va, vb);
+    else if (S.sortKey === 'version') cmp = compareVersion(va, vb);
+    else if (typeof va === 'number' && typeof vb === 'number') cmp = va - vb;
+    else cmp = collator.compare(String(va), String(vb));
+    return cmp * direction;
+  });
+}
+
+/** Clic sur un en-tête : sens naturel de la colonne, puis l'inverse, puis
+ *  retour à l'ordre par défaut. L'ordre de l'API reste le point de départ.
+ *  Header click: the column's natural direction, then the reverse, then back
+ *  to the default order. The API order stays the starting point. */
+function sortBy(key) {
+  if (S.sortKey !== key) {
+    S.sortKey = key;
+    S.sortDir = SORT_DEFAULT_DIR[key];
+  } else if (S.sortDir === SORT_DEFAULT_DIR[key]) {
+    S.sortDir = S.sortDir === 'asc' ? 'desc' : 'asc';
+  } else {
+    S.sortKey = '';
+    S.sortDir = '';
+  }
+  render();
+}
+
+/** Sur mobile l'en-tête du tableau est masqué : la même sélection de tri
+ *  reste accessible au-dessus du tableau.
+ *  On mobile the table head is hidden: the same sort choice stays reachable
+ *  above the table. */
+function sortBar() {
+  const colSel = select([
+    { value: '', label: t('clients.sortDefault') },
+    ...COLUMNS.map((key) => ({ value: key, label: t(`clients.col.${key}`) })),
+  ], S.sortKey, { class: 'select select-inline', id: 'client-sort-col', 'aria-label': t('clients.sortLabel') });
+  colSel.addEventListener('change', () => {
+    S.sortKey = colSel.value;
+    S.sortDir = S.sortKey ? SORT_DEFAULT_DIR[S.sortKey] : '';
+    render();
+  });
+  const asc = S.sortDir === 'asc';
+  const dirBtn = S.sortKey
+    ? button(asc ? t('clients.sortAscending') : t('clients.sortDescending'), {
+      id: 'client-sort-dir', iconName: 'chevron-down',
+      onClick: () => { S.sortDir = asc ? 'desc' : 'asc'; render(); },
+    })
+    : null;
+  if (dirBtn && asc) dirBtn.querySelector('.icon').style.transform = 'rotate(180deg)';
+  return h('div', { class: 'client-sort-bar' }, selectPill(t('clients.sortLabel'), colSel), dirBtn);
+}
+
 function table(frps) {
-  const clients = frps.clients || [];
-  if (!clients.length) {
+  const all = frps.clients || [];
+  if (!all.length) {
     return h('div', { class: 'card' }, emptyState({
       iconName: 'laptop', title: t('clients.emptyTitle'), text: t('clients.emptyText'),
     }));
   }
   const now = Date.now() / 1000;
-  const online = clients.filter((c) => c.online).length;
-  const head = ['client', 'address', 'quality', 'version', 'ports', 'traffic', 'last'].map((key) => {
-    const cls = key === 'traffic' || key === 'last' ? `client-${key}-head` : null;
-    return h('th', cls ? { class: cls } : null, t(`clients.col.${key}`));
+  const online = all.filter((c) => c.online).length;
+  const clients = sortedClients(all);
+  const head = COLUMNS.map((key) => {
+    const label = t(`clients.col.${key}`);
+    const active = S.sortKey === key ? S.sortDir : '';
+    const cls = ['client-sort-head'];
+    if (key === 'traffic' || key === 'last') cls.push(`client-${key}-head`);
+    return h('th', {
+      class: cls.join(' '), scope: 'col',
+      'aria-sort': active === 'asc' ? 'ascending' : active === 'desc' ? 'descending' : 'none',
+    }, h('button', {
+      type: 'button',
+      class: `client-sort-btn${active ? ` is-active is-${active}` : ''}`,
+      title: t('clients.sortBy', { column: label }),
+      dataset: { sortKey: key },
+      onClick: () => sortBy(key),
+    }, label, active ? icon('chevron-down') : null));
   });
 
   const row = (c, index) => {
@@ -405,8 +545,9 @@ function table(frps) {
   };
 
   return h('section', null,
-    sectionHead({ title: t('clients.list'), description: t('clients.countLine', { online, total: clients.length }) }),
+    sectionHead({ title: t('clients.list'), description: t('clients.countLine', { online, total: all.length }) }),
     h('div', { class: 'card' },
+      sortBar(),
       h('div', { class: 'fw-table-wrap client-table-wrap' },
         h('table', { class: 'fw-table client-table' },
           h('thead', null, h('tr', null, head)),
@@ -448,6 +589,8 @@ export default {
     try { stored = localStorage.getItem(FRPS_KEY) || ''; } catch { /* ignoré */ }
     S.iid = ids.includes(params.iid) ? params.iid : (ids.includes(stored) ? stored : ids[0] || '');
     S.expanded.clear();
+    S.sortKey = '';
+    S.sortDir = '';
 
     if (!ids.length) {
       view.append(h('div', { class: 'page' },
@@ -519,9 +662,23 @@ async function enableDashboard(btn) {
   else load();
 }
 
+/** Élément du corps qui avait le focus, pour le retrouver après un rendu
+ *  (rafraîchissement ou tri) : identifiant, ou clé de colonne pour un en-tête.
+ *  Element in the body that had focus, to find it again after a render
+ *  (refresh or sort): id, or column key for a header. */
+function focusedControl() {
+  const el = document.activeElement;
+  if (!el || !S.els.body || !S.els.body.contains(el)) return null;
+  if (el.id) return `#${el.id}`;
+  const key = el.dataset && el.dataset.sortKey;
+  return key ? `[data-sort-key="${key}"]` : null;
+}
+
 function render() {
   if (!S.els.body) return;
+  const focus = focusedControl();
   S.els.body.replaceChildren(body(S.frps));
+  if (focus) S.els.body.querySelector(focus)?.focus();
 }
 
 let loadSeq = 0;

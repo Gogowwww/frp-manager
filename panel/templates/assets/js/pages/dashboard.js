@@ -180,6 +180,11 @@ function serviceCard(iid) {
 
   // ── Détails ──
   const details = [];
+  // Adresse du serveur frps auquel un client frpc se connecte
+  // frps server address an frpc client connects to
+  if (inst.type === 'frpc' && inst.server) {
+    details.push(['dashboard.fields.server', inst.server, inst.server]);
+  }
   if (docker) {
     details.push(['dashboard.fields.image', (inst.image || '—').split('/').pop(), inst.image]);
     details.push(['dashboard.fields.container', inst.container_name || iid]);
