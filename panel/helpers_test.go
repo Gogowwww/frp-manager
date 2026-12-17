@@ -5,8 +5,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -141,6 +143,7 @@ func (e *testEnv) savedConfig() map[string]any {
 type client struct {
 	e    *testEnv
 	http *http.Client
+	base string
 	csrf string
 	lang string
 }
@@ -159,11 +162,26 @@ func (r response) json() map[string]any {
 
 func (r response) text() string { return string(r.body) }
 
-func (e *testEnv) client() *client {
+func (e *testEnv) client() *client { return e.clientOn("") }
+
+// clientOn : client dont toutes les requêtes visent http://host, Host conservé
+// par un reverse proxy, la connexion allant au serveur de test.
+// clientOn: client whose requests all target http://host (Host preserved by a
+// reverse proxy), the connection going to the test server.
+func (e *testEnv) clientOn(host string) *client {
 	jar, _ := cookiejar.New(nil)
-	return &client{e: e, http: &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}}
+	base := e.srv.URL
+	var tr http.RoundTripper
+	if host != "" {
+		base = "http://" + host
+		addr := e.srv.Listener.Addr().String()
+		tr = &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, addr)
+		}}
+	}
+	return &client{e: e, base: base, http: &http.Client{Jar: jar, Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 func (c *client) do(method, path string, body any, headers map[string]string) response {
@@ -173,7 +191,7 @@ func (c *client) do(method, path string, body any, headers map[string]string) re
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, c.e.srv.URL+path, rd)
+	req, _ := http.NewRequest(method, c.base+path, rd)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

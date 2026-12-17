@@ -565,18 +565,15 @@ func (c *Ctx) passkeyRegistration(cred map[string]any, challenge string) (map[st
 }
 
 // sameHost : l'origine (schéma://hôte[:port]) désigne l'adresse par laquelle on
-// joint le panel (Host, ou X-Forwarded-Host derrière un reverse proxy).
+// joint le panel (en-tête Host). X-Forwarded-Host n'est pas consulté : il vient
+// du client, qui peut le poser librement et faire accepter une origine étrangère.
+// Le reverse proxy doit conserver l'en-tête Host.
 func (c *Ctx) sameHost(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil || u.Host == "" {
 		return false
 	}
-	host := strings.ToLower(u.Host)
-	if strings.EqualFold(host, c.R.Host) {
-		return true
-	}
-	fwd := strings.TrimSpace(strings.Split(c.R.Header.Get("X-Forwarded-Host"), ",")[0])
-	return fwd != "" && strings.EqualFold(host, fwd)
+	return strings.EqualFold(u.Host, c.R.Host)
 }
 
 // passkeyAssertion : vérifie la réponse de navigator.credentials.get() →

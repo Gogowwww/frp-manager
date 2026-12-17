@@ -170,9 +170,9 @@ func (a *fakeAuthenticator) get(opts map[string]any, origin, userHandle string) 
 const testOrigin = "https://panel.example"
 
 // postVia : requête comme si le panel était joint en https://panel.example
-// derrière un reverse proxy.
+// (en-tête Host conservé par le reverse proxy, voir clientOn).
 func (c *client) postVia(path string, body any) response {
-	return c.do("POST", path, body, map[string]string{"X-CSRF-Token": c.token(), "X-Forwarded-Host": "panel.example"})
+	return c.do("POST", path, body, map[string]string{"X-CSRF-Token": c.token()})
 }
 
 // registerPasskey : le compte connecté sur cl ajoute la passkey de a.
@@ -193,7 +193,7 @@ func passkeyLogin(t *testing.T, cl *client, a *fakeAuthenticator, uid string) re
 func ownerWithPasskey(t *testing.T, alg int) (*testEnv, *fakeAuthenticator) {
 	e := setup(t)
 	e.setPassword(testPassword, "admin", false)
-	cl := e.client()
+	cl := e.clientOn("panel.example")
 	expectCode(t, cl.login("admin", testPassword), http.StatusOK)
 	a := newAuthenticator(t, alg)
 	r := registerPasskey(t, cl, a, testPassword)
@@ -210,7 +210,7 @@ func TestPasskeyRegisterAndLogin(t *testing.T) {
 		if len(saved) != 1 || saved[0].(map[string]any)["rp_id"] != "panel.example" || saved[0].(map[string]any)["name"] != "Passkey" {
 			t.Fatalf("alg %d : passkey enregistrée %v", alg, saved)
 		}
-		cl := e.client()
+		cl := e.clientOn("panel.example")
 		if !strings.Contains(cl.get("/login").text(), `id="login-passkey"`) {
 			t.Fatal("bouton passkey absent de la page de connexion")
 		}
@@ -229,7 +229,7 @@ func TestPasskeyRegisterAndLogin(t *testing.T) {
 func TestPasskeyNoButtonWithoutPasskey(t *testing.T) {
 	e := setup(t)
 	e.setPassword(testPassword, "admin", false)
-	if strings.Contains(e.client().get("/login").text(), `id="login-passkey"`) {
+	if strings.Contains(e.clientOn("panel.example").get("/login").text(), `id="login-passkey"`) {
 		t.Fatal("bouton passkey sans passkey enregistrée")
 	}
 }
@@ -237,7 +237,7 @@ func TestPasskeyNoButtonWithoutPasskey(t *testing.T) {
 func TestPasskeyRegistrationNeedsPassword(t *testing.T) {
 	e := setup(t)
 	e.setPassword(testPassword, "admin", false)
-	cl := e.client()
+	cl := e.clientOn("panel.example")
 	expectCode(t, cl.login("admin", testPassword), http.StatusOK)
 	expectCode(t, cl.postVia("/api/me/passkeys/options", J{"current_password": "mauvais"}), http.StatusForbidden)
 	// Sans options (donc sans mot de passe) : pas de défi, refus
@@ -252,25 +252,21 @@ func TestPasskeyRegistrationNeedsPassword(t *testing.T) {
 func TestPasskeyRegistrationChecks(t *testing.T) {
 	e := setup(t)
 	e.setPassword(testPassword, "admin", false)
-	cl := e.client()
+	cl := e.clientOn("panel.example")
 	expectCode(t, cl.login("admin", testPassword), http.StatusOK)
-	try := func(a *fakeAuthenticator, origin string, via bool) response {
+	try := func(a *fakeAuthenticator, origin string) response {
 		r := cl.postVia("/api/me/passkeys/options", J{"current_password": testPassword})
-		body := J{"credential": a.create(r.json(), origin)}
-		if via {
-			return cl.postVia("/api/me/passkeys", body)
-		}
-		return cl.post("/api/me/passkeys", body)
+		return cl.postVia("/api/me/passkeys", J{"credential": a.create(r.json(), origin)})
 	}
 	noUV := newAuthenticator(t, coseES256)
 	noUV.flags = flagUP
-	expectCode(t, try(noUV, testOrigin, true), http.StatusBadRequest)
+	expectCode(t, try(noUV, testOrigin), http.StatusBadRequest)
 	otherRP := newAuthenticator(t, coseES256)
 	otherRP.rpID = "evil.example"
-	expectCode(t, try(otherRP, testOrigin, true), http.StatusBadRequest)
+	expectCode(t, try(otherRP, testOrigin), http.StatusBadRequest)
 	// Origine en http (hors localhost) ou différente de l'adresse du panel
-	expectCode(t, try(newAuthenticator(t, coseES256), "http://panel.example", true), http.StatusBadRequest)
-	expectCode(t, try(newAuthenticator(t, coseES256), testOrigin, false), http.StatusBadRequest)
+	expectCode(t, try(newAuthenticator(t, coseES256), "http://panel.example"), http.StatusBadRequest)
+	expectCode(t, try(newAuthenticator(t, coseES256), "https://autre.example"), http.StatusBadRequest)
 	// Défi à usage unique
 	a := newAuthenticator(t, coseES256)
 	r := cl.postVia("/api/me/passkeys/options", J{"current_password": testPassword})
@@ -288,17 +284,17 @@ func TestPasskeyRegistrationChecks(t *testing.T) {
 func TestPasskeyLoginChecks(t *testing.T) {
 	e, a := ownerWithPasskey(t, coseES256)
 	a.counter = true
-	cl := e.client()
+	cl := e.clientOn("panel.example")
 	expectCode(t, passkeyLogin(t, cl, a, ownerID), http.StatusOK)
 
 	// Compteur qui recule (passkey copiée) : refusé
 	a.count -= 2
-	expectCode(t, passkeyLogin(t, e.client(), a, ownerID), http.StatusUnauthorized)
+	expectCode(t, passkeyLogin(t, e.clientOn("panel.example"), a, ownerID), http.StatusUnauthorized)
 	a.count += 5
-	expectCode(t, passkeyLogin(t, e.client(), a, ownerID), http.StatusOK)
+	expectCode(t, passkeyLogin(t, e.clientOn("panel.example"), a, ownerID), http.StatusOK)
 
 	// Autre origine, autre compte, signature fausse, sans vérification
-	other := e.client()
+	other := e.clientOn("panel.example")
 	r := other.postVia("/api/login/passkey/options", nil)
 	expectCode(t, other.postVia("/api/login/passkey", J{"credential": a.get(r.json(), "https://evil.example", ownerID)}), http.StatusUnauthorized)
 	r = other.postVia("/api/login/passkey/options", nil)
@@ -317,13 +313,13 @@ func TestPasskeyLoginChecks(t *testing.T) {
 	expectCode(t, other.postVia("/api/login/passkey", J{"credential": cred}), http.StatusBadRequest)
 	// Passkey inconnue
 	stranger := newAuthenticator(t, coseES256)
-	expectCode(t, passkeyLogin(t, e.client(), stranger, ownerID), http.StatusUnauthorized)
+	expectCode(t, passkeyLogin(t, e.clientOn("panel.example"), stranger, ownerID), http.StatusUnauthorized)
 }
 
 func TestPasskeyFailuresLockOut(t *testing.T) {
 	e, _ := ownerWithPasskey(t, coseES256)
 	stranger := newAuthenticator(t, coseES256)
-	cl := e.client()
+	cl := e.clientOn("panel.example")
 	for i := 0; i < loginFreeAttempts; i++ {
 		passkeyLogin(t, cl, stranger, ownerID)
 	}
@@ -332,9 +328,9 @@ func TestPasskeyFailuresLockOut(t *testing.T) {
 
 func TestPasskeyDeleteEndsItsSessions(t *testing.T) {
 	e, a := ownerWithPasskey(t, coseEdDSA)
-	pkSession := e.client()
+	pkSession := e.clientOn("panel.example")
 	expectCode(t, passkeyLogin(t, pkSession, a, ownerID), http.StatusOK)
-	pwSession := e.client()
+	pwSession := e.clientOn("panel.example")
 	expectCode(t, pwSession.login("admin", testPassword), http.StatusOK)
 
 	id := b64(a.credID)
@@ -346,23 +342,23 @@ func TestPasskeyDeleteEndsItsSessions(t *testing.T) {
 	expectCode(t, pwSession.del("/api/me/passkeys/"+id), http.StatusOK)
 	expectCode(t, pkSession.get("/api/me"), http.StatusUnauthorized)
 	expectCode(t, pwSession.get("/api/me"), http.StatusOK)
-	expectCode(t, passkeyLogin(t, e.client(), a, ownerID), http.StatusUnauthorized)
+	expectCode(t, passkeyLogin(t, e.clientOn("panel.example"), a, ownerID), http.StatusUnauthorized)
 }
 
 func TestPasskeyAccountsAndAdmin(t *testing.T) {
 	e := setup(t)
 	e.setPassword(testPassword, "admin", false)
-	admin := e.client()
+	admin := e.clientOn("panel.example")
 	expectCode(t, admin.login("admin", testPassword), http.StatusOK)
 	r := admin.post("/api/users", J{"username": "alice", "password": testPassword, "role": "viewer"})
 	expectCode(t, r, http.StatusOK)
 	uid := r.json()["user"].(map[string]any)["id"].(string)
 
-	alice := e.client()
+	alice := e.clientOn("panel.example")
 	expectCode(t, alice.login("alice", testPassword), http.StatusOK)
 	a := newAuthenticator(t, coseES256)
 	expectCode(t, registerPasskey(t, alice, a, testPassword), http.StatusOK)
-	viaKey := e.client()
+	viaKey := e.clientOn("panel.example")
 	expectCode(t, passkeyLogin(t, viaKey, a, uid), http.StatusOK)
 	if viaKey.get("/api/me").json()["user"].(map[string]any)["username"] != "alice" {
 		t.Fatal("mauvais compte")
@@ -379,9 +375,9 @@ func TestPasskeyAccountsAndAdmin(t *testing.T) {
 	}
 	// Compte désactivé : passkey refusée
 	expectCode(t, admin.put("/api/users/"+uid, J{"enabled": false}), http.StatusOK)
-	expectCode(t, passkeyLogin(t, e.client(), a, uid), http.StatusUnauthorized)
+	expectCode(t, passkeyLogin(t, e.clientOn("panel.example"), a, uid), http.StatusUnauthorized)
 	expectCode(t, admin.put("/api/users/"+uid, J{"enabled": true, "remove_passkeys": true}), http.StatusOK)
-	expectCode(t, passkeyLogin(t, e.client(), a, uid), http.StatusUnauthorized)
+	expectCode(t, passkeyLogin(t, e.clientOn("panel.example"), a, uid), http.StatusUnauthorized)
 	if n := len(userPasskeys(allUsers()[uid])); n != 0 {
 		t.Fatalf("%d passkeys après retrait", n)
 	}
@@ -389,7 +385,7 @@ func TestPasskeyAccountsAndAdmin(t *testing.T) {
 
 func TestPasskeyOIDCAccountRefused(t *testing.T) {
 	e, idp := oidcSetup(t, J{"auto_create": true})
-	cl := e.client()
+	cl := e.clientOn("panel.example")
 	expectCode(t, oidcFinish(cl, idp, oidcStart(t, cl, idp), J{"preferred_username": "bob", "email": "bob@corp.io", "email_verified": true}), 200)
 	expectCode(t, cl.postVia("/api/me/passkeys/options", J{"current_password": "x"}), http.StatusBadRequest)
 	if cl.get("/api/me/passkeys").json()["available"] != false {
@@ -445,7 +441,7 @@ func TestCBORDecoderRobust(t *testing.T) {
 func TestPasskeyErrorLanguages(t *testing.T) {
 	e := setup(t)
 	e.setPassword(testPassword, "admin", false)
-	cl := e.client()
+	cl := e.clientOn("panel.example")
 	expectCode(t, cl.login("admin", testPassword), http.StatusOK)
 	var logs bytes.Buffer
 	prev := log.Writer()
@@ -461,7 +457,7 @@ func TestPasskeyErrorLanguages(t *testing.T) {
 	} {
 		t.Setenv("LANG", c.sys)
 		logs.Reset()
-		h := map[string]string{"X-CSRF-Token": cl.token(), "X-Forwarded-Host": "panel.example", "X-Lang": c.ui}
+		h := map[string]string{"X-CSRF-Token": cl.token(), "X-Lang": c.ui}
 		r := cl.do("POST", "/api/me/passkeys/options", J{"current_password": testPassword}, h)
 		r = cl.do("POST", "/api/me/passkeys", J{"credential": noUV.create(r.json(), testOrigin)}, h)
 		expectCode(t, r, http.StatusBadRequest)
