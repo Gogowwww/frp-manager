@@ -44,7 +44,7 @@ sudo bash install.sh
 - **配置**：按区块显示 frpc 设置，每个字段都标注对应的 TOML 键；写入前会先解析配置。
 - **日志**：systemd 日志、日志文件、面板启动的 frps/frpc 输出，或 Docker 容器日志，通过 WebSocket（SSE 回退）实时显示，并支持过滤。
 - **通知**：通过 Webhook 向 Discord、Slack、Telegram、ntfy、Gotify 或任意 URL（JSON 模板、HMAC 签名）发送通知，用于实例停止、隧道离线、地址被锁定和更新。
-- **更新**：一键安装 frp 并校验 SHA-256，手动上传归档，一键更新面板。
+- **更新**：一键安装 frp 并校验 SHA-256，手动上传归档并按发布或固定的 SHA-256 校验，一键更新面板。
 - **用户与权限**：支持多个账户，每个账户可设置角色（管理员、操作员、查看者）或自定义权限，也可以限制为只能管理某些实例；更改立即生效，包括已打开的会话。每个账户可设置自己的显示名称，并查看已登录的会话：可撤销其中一个，或一次退出其他所有设备。
 - **单点登录**：OpenID Connect（Keycloak、Authentik、Authelia、Zitadel、Google、Microsoft Entra 等），支持通过电子邮件预建账户或在首次登录时创建账户，并从提供商的用户组获取角色。
 - **通行密钥**：无需密码，使用手机、电脑或安全密钥（指纹、面容、PIN）登录；每个账户可添加多个通行密钥。
@@ -86,9 +86,9 @@ frp 是通过 TOML 文件配置的单个二进制文件。手动运行没有问�
 - **最小权限**：每个 API 路由和 WebSocket 都会检查账户权限；管理用户的账户不能授予超过自身的权限，只有完整管理员才能配置单点登录。
 - **通行密钥（WebAuthn）**：只有确认密码后才能添加，要求用户验证，通行密钥与面板域名绑定，并校验签名计数器。
 - **OpenID Connect**：使用带 PKCE 的授权码流程、`state` 和 `nonce`；校验 ID 令牌的签发者、受众和有效期；账户按提供商和主体关联，或按提供商验证过的电子邮件关联。
-- **Web 加固**：每次更改都校验 CSRF 令牌，使用 HttpOnly / SameSite=Strict / Secure Cookie、Content-Security-Policy、X-Frame-Options 和 Referrer-Policy。
+- **Web 加固**：每次更改都校验 CSRF 令牌，使用 HttpOnly / SameSite=Lax / Secure Cookie、Content-Security-Policy、X-Frame-Options 和 Referrer-Policy。
 - **系统加固**：不会用用户输入拼接 shell 命令；服务和容器名称使用白名单；配置限制在 frp 的目录内；安全解压归档。
-- **供应链**：frp 归档对照发布的 SHA-256 校验；面板更新对照发布的 SHA-256 以及独立 Ed25519 签名（对校验和文件签名，公钥内嵌于二进制）；第三方镜像（ghproxy、ghfast、gh-proxy）可以禁用；当 github.com 无法访问时，只有在使用来自 github.com 或面板中固定的校验和时才使用镜像，绝不使用镜像本身提供的校验和。
+- **供应链**：frp 归档（下载或手动上传）对照发布或固定的 SHA-256 校验；面板更新对照发布的 SHA-256 以及独立 Ed25519 签名（对校验和文件签名，公钥内嵌于二进制）；第三方镜像（ghproxy、ghfast、gh-proxy）可以禁用；当 github.com 无法访问时，只有在使用来自 github.com 或面板中固定的校验和时才使用镜像，绝不使用镜像本身提供的校验和。
 
 > **Docker 警告**：独立模式（`docker-compose.yml`）只添加 `NET_ADMIN` 能力，用于防火墙：控制面板的人可以修改机器的网络规则。不会挂载主机的任何内容，也没有 `privileged` 模式或 Docker socket。部署前请阅读[安装指南的 Docker 部分](https://frp-manager.org/zh/docs/installation/)。
 

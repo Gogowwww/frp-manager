@@ -44,7 +44,7 @@ Existing installs made from the old archive can update from the panel while the 
 - **Configuration**: frpc settings in sections, each field showing its TOML key; configs are parsed before being written.
 - **Logs**: systemd journal, log file, output of the frps/frpc run by the panel, or Docker container, streamed live (WebSocket, SSE fallback), with a filter.
 - **Notifications**: webhooks to Discord, Slack, Telegram, ntfy, Gotify or any URL (JSON template, HMAC signature) for stopped instances, offline tunnels, locked-out addresses and updates.
-- **Updates**: one-click frp install with SHA-256 verification, manual archive upload, one-click panel update.
+- **Updates**: one-click frp install with SHA-256 verification, manual archive upload verified against the published or pinned SHA-256, one-click panel update.
 - **Users and permissions**: several accounts, each with a role (administrator, operator, viewer) or a custom set of permissions, optionally limited to some instances; changes apply at once, open sessions included. Each account sets its own display name and sees its open sessions, to revoke one or sign out all the others.
 - **Single sign-on**: OpenID Connect (Keycloak, Authentik, Authelia, Zitadel, Google, Microsoft Entra…), with accounts prepared by email or created on first sign-in, and roles taken from the provider's groups.
 - **Passkeys**: sign in without a password, with your phone, computer or security key (fingerprint, face, PIN); several passkeys per account.
@@ -86,9 +86,9 @@ The panel controls exposed ports and runs as root, so it is locked down by defau
 - **Least privilege**: every API route and WebSocket checks the account's permissions; an account that manages users can't grant more than it has, and only a full administrator configures single sign-on.
 - **Passkeys (WebAuthn)**: added only after confirming the password, user verification required, passkeys tied to the panel's domain, signature counter checked.
 - **OpenID Connect**: authorization code flow with PKCE, `state` and `nonce`; the ID token's issuer, audience and expiry are checked; accounts are linked by provider and subject, or by an email the provider has verified.
-- **Web hardening**: CSRF token on every change, HttpOnly / SameSite=Strict / Secure cookies, Content-Security-Policy, X-Frame-Options, Referrer-Policy.
+- **Web hardening**: CSRF token on every change, HttpOnly / SameSite=Lax / Secure cookies, Content-Security-Policy, X-Frame-Options, Referrer-Policy.
 - **System hardening**: no shell commands built from user input, allow-listed service and container names, configs confined to frp's directories, safe archive extraction.
-- **Supply chain**: frp archives checked against their published SHA-256; panel updates checked against their published SHA-256 and a detached Ed25519 signature over the checksums, whose public key is embedded in the binary; third-party mirrors (ghproxy, ghfast, gh-proxy) can be disabled, and when github.com is unreachable they are only used with a checksum from github.com or pinned in the panel — never one served by the mirror itself.
+- **Supply chain**: frp archives (downloaded or uploaded by hand) checked against their published or pinned SHA-256; panel updates checked against their published SHA-256 and a detached Ed25519 signature over the checksums, whose public key is embedded in the binary; third-party mirrors (ghproxy, ghfast, gh-proxy) can be disabled, and when github.com is unreachable they are only used with a checksum from github.com or pinned in the panel — never one served by the mirror itself.
 
 > **Docker warning**: the standalone mode (`docker-compose.yml`) only adds the `NET_ADMIN` capability, for the firewall: whoever controls the panel can change the machine's network rules. Nothing of the host is mounted, and there is no `privileged` mode or Docker socket. Read [the Docker section of the installation guide](https://frp-manager.org/docs/installation/#docker-and-portainer) before deploying it.
 

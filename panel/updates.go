@@ -5,14 +5,16 @@ package main
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -597,6 +599,11 @@ func init() {
 	}))
 
 	route("POST /api/update/upload", "api_update_upload", perm(P("updates.install"), func(c *Ctx) {
+		fail := func(msg string) {
+			updateLog.finish(false)
+			updateMu.Unlock()
+			c.JSON(J{"ok": false, "msg": msg})
+		}
 		if !updateMu.TryLock() {
 			c.JSON(J{"ok": false, "msg": c.M("Mise à jour déjà en cours", "An update is already running")})
 			return
@@ -604,29 +611,60 @@ func init() {
 		updateLog.reset()
 		file, _, err := c.R.FormFile("file")
 		if err != nil {
-			updateMu.Unlock()
-			c.JSON(J{"ok": false, "msg": c.M("Aucun fichier reçu", "No file received")})
+			fail(c.M("Aucun fichier reçu", "No file received"))
 			return
 		}
 		defer file.Close()
 		version := strings.TrimPrefix(strings.TrimSpace(c.R.FormValue("version")), "v")
-		if !regexp.MustCompile(`^[0-9A-Za-z._-]{1,32}$`).MatchString(version) {
-			version = "manual"
+		if !frpTagRe.MatchString("v" + version) {
+			fail(c.M("Version frp invalide (format X.Y.Z attendu).", "Invalid frp version (X.Y.Z expected)."))
+			return
 		}
 		tmp, err := os.CreateTemp("", "frpm-*.tar.gz")
+		digest := ""
 		if err == nil {
-			_, err = io.Copy(tmp, file)
-			tmp.Close()
+			h := sha256.New()
+			var n int64
+			n, err = io.Copy(io.MultiWriter(tmp, h), io.LimitReader(file, downloadMaxBytes+1))
+			if cerr := tmp.Close(); err == nil {
+				err = cerr
+			}
+			if err == nil && n > downloadMaxBytes {
+				err = errors.New(c.M("archive plus grosse que 100 Mo", "archive larger than 100 MB"))
+			}
+			if err == nil {
+				digest = hex.EncodeToString(h.Sum(nil))
+			}
 		}
 		if err != nil {
-			updateMu.Unlock()
 			if tmp != nil {
 				os.Remove(tmp.Name())
 			}
-			c.JSON(J{"ok": false, "msg": err.Error()})
+			fail(err.Error())
 			return
 		}
 		l := c.Lang
+		// Même vérification qu'un téléchargement : la somme SHA-256 vient de
+		// github.com ou des sommes épinglées (Réglages), jamais de l'archive.
+		// Same check as a download: the SHA-256 comes from github.com or the
+		// pinned sums (Settings), never from the archive itself.
+		updateLog.add(l.M("[INFO] Archive reçue, vérification de la somme SHA-256…",
+			"[INFO] Archive received, checking SHA-256…"))
+		archive := frpArchive(version)
+		expected := fetchFrpChecksums(l, "v"+version, updateLog.add)[archive]
+		if expected == "" {
+			os.Remove(tmp.Name())
+			fail(c.M("Aucune somme SHA-256 publiée ou épinglée pour "+archive+" : ajoutez-la dans Réglages → Téléchargements.",
+				"No published or pinned SHA-256 for "+archive+": add it in Settings → Downloads."))
+			return
+		}
+		if subtle.ConstantTimeCompare([]byte(digest), []byte(expected)) != 1 {
+			os.Remove(tmp.Name())
+			fail(c.M("Somme SHA-256 de l'archive différente de celle publiée : mise à jour annulée.",
+				"Archive SHA-256 differs from the published one: update cancelled."))
+			return
+		}
+		updateLog.add(l.M("[OK] Somme SHA-256 vérifiée", "[OK] SHA-256 verified"))
 		go func() {
 			defer updateMu.Unlock()
 			defer os.Remove(tmp.Name())

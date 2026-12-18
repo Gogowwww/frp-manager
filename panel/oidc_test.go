@@ -392,3 +392,21 @@ func TestOIDCTestFailureLanguage(t *testing.T) {
 		}
 	}
 }
+
+// Une redirection sur la découverte n'est pas suivie : le fournisseur doit
+// répondre à l'adresse annoncée.
+// A redirect on discovery is not followed: the provider must answer at the
+// announced address.
+func TestOIDCRedirectNotFollowed(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"issuer": "http://example.invalid"})
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer srv.Close()
+	if _, err := oidcDiscover(srv.URL, true); err == nil {
+		t.Fatal("redirection suivie")
+	}
+}

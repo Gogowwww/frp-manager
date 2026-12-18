@@ -282,12 +282,12 @@ func hostReadFile(p string) (string, bool) {
 
 // hostWriteFile : fichier de l'hôte, avec les droits demandés. Une config frp
 // contient le jeton d'authentification en clair : elle s'écrit en 0600, y
-// compris en mode Docker, où tee écrit sur place (le fichier monté garde son
-// inode) puis chmod applique les droits.
+// compris en mode Docker, où le fichier est écrit sur place (le fichier monté
+// garde son inode) sous umask 077 puis chmod applique les droits demandés.
 // hostWriteFile: host file with the requested mode. An frp config holds the
 // authentication token in clear text: it is written 0600, Docker mode
-// included, where tee writes in place (the mounted file keeps its inode) then
-// chmod applies the mode.
+// included, where the file is written in place (the mounted file keeps its
+// inode) under umask 077 then chmod applies the requested mode.
 func hostWriteFile(p, content string, mode os.FileMode) bool {
 	if !dockerEnv {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -300,12 +300,15 @@ func hostWriteFile(p, content string, mode os.FileMode) bool {
 		// WriteFile does not tighten an existing file.
 		return os.Chmod(p, mode) == nil
 	}
-	ok, _, _ := runHost([]string{"tee", "--", p}, 15*time.Second, &content)
+	// umask 077 : le fichier est créé en 0600 dès le départ (jamais lisible
+	// par les autres), puis chmod applique les droits demandés à un fichier
+	// existant plus permissif.
+	// umask 077: the file is created 0600 from the start (never readable by
+	// others), then chmod applies the requested mode to an existing looser file.
+	ok, _, _ := runHost([]string{"sh", "-c", `umask 077 && cat > "$1"`, "sh", p}, 15*time.Second, &content)
 	if !ok {
 		return false
 	}
-	// tee crée le fichier avec l'umask (0644) : chmod le resserre.
-	// tee creates the file with the umask (0644): chmod tightens it.
 	ok, _, _ = runHost([]string{"chmod", fmt.Sprintf("%o", mode.Perm()), "--", p}, 15*time.Second, nil)
 	return ok
 }

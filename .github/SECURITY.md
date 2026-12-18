@@ -33,7 +33,7 @@ soon as possible. The report is credited in the release notes if you wish.
 - Access to the interface and the API: username and password required (initial
   setup enforced on first launch, unlocked by a setup token printed in the
   journal), password hashed with argon2id (at most two
-  hashes computed at once), login attempts limited per IP, HttpOnly / SameSite=Strict / Secure
+  hashes computed at once), login attempts limited per IP, HttpOnly / SameSite=Lax / Secure
   (over HTTPS) sessions, CSRF token on every request that changes something.
 - The administrator's browser: strict Content-Security-Policy for scripts
   (nonce), X-Frame-Options, data escaped everywhere (values inserted in the
@@ -44,8 +44,9 @@ soon as possible. The report is credited in the release notes if you wish.
   `extractall` (paths, links and size checked). Log files read by the panel
   (including a custom `log.to`) are confined to the frp log directory, after
   resolving symlinks.
-- The supply chain: frp archives checked against the SHA-256 published with
-  each fatedier/frp release; third-party mirrors (ghproxy, ghfast, gh-proxy)
+- The supply chain: frp archives (downloaded or uploaded by hand) checked
+  against the SHA-256 published with each fatedier/frp release or pinned in
+  Settings; third-party mirrors (ghproxy, ghfast, gh-proxy)
   can be disabled and are never used without a trusted checksum — obtained
   from github.com or pinned in Settings, never served by the mirror itself;
   the panel update checksums are checked against their detached Ed25519

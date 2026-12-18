@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 // hostWriteFile applique les droits demandés, sur un fichier neuf comme sur un
@@ -133,5 +135,38 @@ func TestDiscoverFrpcServer(t *testing.T) {
 	}
 	if _, ok := cache["frps"]["server"]; ok {
 		t.Fatalf("frps ne doit pas porter d'adresse serveur : %v", cache["frps"])
+	}
+}
+
+// Mode Docker : le fichier est créé sous umask 077 (0600 dès le départ), jamais
+// par tee avec l'umask 0644 du shell, puis chmod applique les droits demandés.
+// Docker mode: the file is created under umask 077 (0600 from the start), never
+// by tee with the shell's 0644 umask, then chmod applies the requested mode.
+func TestHostWriteFileDocker(t *testing.T) {
+	savedDocker, savedExec := dockerEnv, execCmd
+	t.Cleanup(func() { dockerEnv, execCmd = savedDocker, savedExec })
+	dockerEnv = true
+
+	const path, content = "/etc/frp/frps.toml", "auth.token = \"x\"\n"
+	var calls [][]string
+	execCmd = func(args []string, _ time.Duration, input *string) (bool, string, string) {
+		calls = append(calls, append([]string(nil), args...))
+		if len(calls) == 1 && (input == nil || *input != content) {
+			t.Fatalf("contenu transmis : %v", input)
+		}
+		return true, "", ""
+	}
+	if !hostWriteFile(path, content, 0o600) {
+		t.Fatal("écriture Docker refusée")
+	}
+	if len(calls) != 2 {
+		t.Fatalf("commandes : %v", calls)
+	}
+	write := strings.Join(calls[0], " ")
+	if strings.Contains(write, "tee") || !strings.Contains(write, "umask 077") || !strings.HasSuffix(write, " "+path) {
+		t.Fatalf("écriture : %s", write)
+	}
+	if chmod := strings.Join(calls[1], " "); !strings.HasSuffix(chmod, "chmod 600 -- "+path) {
+		t.Fatalf("chmod : %s", chmod)
 	}
 }

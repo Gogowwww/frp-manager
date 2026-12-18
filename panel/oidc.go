@@ -1,8 +1,9 @@
 // OpenID Connect (connexion unique).
 //
 // Flux « authorization code » avec PKCE (S256), state et nonce. L'état du flux
-// tient dans un cookie signé SameSite=Lax, à part : le cookie de session est
-// Strict, donc absent du retour du fournisseur (navigation venue d'un autre site).
+// tient dans un cookie signé SameSite=Lax, à part : il faut que le navigateur
+// le renvoie au retour du fournisseur (navigation venue d'un autre site), et il
+// ne contient rien de la session.
 // Le jeton d'identité est reçu directement du point d'accès /token en HTTPS ; sa
 // signature est en plus vérifiée avec les clés JWKS du fournisseur (algorithmes
 // asymétriques uniquement, jamais « none » ni HS*). On contrôle ensuite émetteur,
@@ -63,7 +64,6 @@ var (
 	oidcMeta   = map[string]oidcMetaEntry{} // émetteur → document de découverte
 	oidcJWKSMu sync.Mutex
 	oidcJWKS   = map[string]oidcJWKSEntry{} // jwks_uri → clés de signature
-	httpClient = &http.Client{Timeout: 30 * time.Second}
 )
 
 type oidcMetaEntry struct {
@@ -101,6 +101,19 @@ func oidcErr(code, fr, en string) *OidcError {
 		en = code
 	}
 	return &OidcError{code, fr, en}
+}
+
+// oidcHTTPClient : client HTTP qui refuse les redirections : chaque point
+// d'accès OIDC est appelé à l'adresse annoncée par la découverte, et suivre
+// une redirection pourrait envoyer le secret client, le code ou le jeton
+// d'accès vers un autre hôte.
+// oidcHTTPClient: HTTP client that refuses redirects: each OIDC endpoint is
+// called at the address announced by discovery, and following a redirect could
+// send the client secret, code or access token to another host.
+func oidcHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
 }
 
 func oidcConfig() map[string]any {
@@ -142,15 +155,14 @@ func oidcDiscover(issuer string, fresh bool) (map[string]any, error) {
 	}
 	req, _ := http.NewRequest(http.MethodGet, issuer+"/.well-known/openid-configuration", nil)
 	req.Header.Set("Accept", "application/json")
-	client := &http.Client{Timeout: 8 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := oidcHTTPClient(8 * time.Second).Do(req)
 	if err != nil {
 		return nil, oidcErr("provider", "découverte impossible : "+short(err.Error(), 160), "discovery failed: "+short(err.Error(), 160))
 	}
 	defer resp.Body.Close()
 	var meta map[string]any
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return nil, oidcErr("provider", fmt.Sprintf("découverte impossible : HTTP %d", resp.StatusCode), fmt.Sprintf("discovery failed: HTTP %d", resp.StatusCode))
 	}
 	if err := json.Unmarshal(body, &meta); err != nil || meta == nil {
@@ -337,13 +349,13 @@ func oidcKeys(url string, fresh bool) ([]oidcKey, error) {
 	}
 	req, _ := http.NewRequest(http.MethodGet, url, nil)
 	req.Header.Set("Accept", "application/json")
-	resp, err := (&http.Client{Timeout: 8 * time.Second}).Do(req)
+	resp, err := oidcHTTPClient(8 * time.Second).Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	var doc map[string]any
@@ -487,7 +499,7 @@ func oidcExchange(oc, meta map[string]any, code string, flow oidcFlow) (map[stri
 	if basic {
 		req.SetBasicAuth(url.QueryEscape(clientID), url.QueryEscape(secret)) // RFC 6749 §2.3.1
 	}
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := oidcHTTPClient(10 * time.Second).Do(req)
 	if err != nil {
 		return nil, oidcErr("token", "échange du code impossible : "+short(err.Error(), 160), "code exchange failed: "+short(err.Error(), 160))
 	}
@@ -544,7 +556,7 @@ func oidcExchange(oc, meta map[string]any, code string, flow oidcFlow) (map[stri
 			req, _ := http.NewRequest(http.MethodGet, ui, nil)
 			req.Header.Set("Authorization", "Bearer "+at)
 			req.Header.Set("Accept", "application/json")
-			if r2, err := (&http.Client{Timeout: 8 * time.Second}).Do(req); err == nil {
+			if r2, err := oidcHTTPClient(8 * time.Second).Do(req); err == nil {
 				b, _ := io.ReadAll(io.LimitReader(r2.Body, 1<<20))
 				r2.Body.Close()
 				var info map[string]any
@@ -931,9 +943,8 @@ func init() {
 		webhookEmit("login.success", [2]string{"Connexion de " + name, name + " signed in"},
 			[2]string{"Connexion au panel (OpenID Connect) depuis " + ip + ".", "Panel sign-in (OpenID Connect) from " + ip + "."},
 			ip, J{"ip": ip, "user": name, "method": "oidc"})
-		// Page intermédiaire plutôt qu'une redirection : le cookie de session est
-		// SameSite=Strict, et le navigateur ne l'enverrait pas à une redirection
-		// qui prolonge une navigation venue du fournisseur.
+		// Page intermédiaire : la session est posée et le navigateur ouvre
+		// l'accueil sans dépendre de la navigation venue du fournisseur.
 		c.oidcClearCookie()
 		c.HTML(http.StatusOK, `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/">`+
 			`<title>FRP Manager</title><a href="/">FRP Manager</a>`)
