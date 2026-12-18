@@ -346,12 +346,29 @@ function qualityHint(frps) {
   return h('p', { class: 'client-quality-hint' }, icon('info'), t('clients.qualityHint'));
 }
 
-/** Ports hébergés : « 2022 · tcp », ou le domaine pour http et https. */
+/** Ordre des ports : protocole, puis numéro de port — domaine ou nom à défaut.
+ *  Port order: protocol, then port number — domain or name when there is none. */
+function comparePorts(a, b) {
+  const ta = String(a.type || '');
+  const tb = String(b.type || '');
+  if (ta !== tb) return ta < tb ? -1 : 1;
+  const ka = a.where || a.name || '';
+  const kb = b.where || b.name || '';
+  if (/^\d+$/.test(ka) && /^\d+$/.test(kb)) return Number(ka) - Number(kb);
+  const cmp = ka.localeCompare(kb, undefined, { numeric: true });
+  if (cmp) return cmp;
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
+/** Ports hébergés : « 2022 · tcp », ou le domaine pour http et https.
+ *  Un port par ligne, trié par protocole puis par numéro.
+ *  Hosted ports: "2022 · tcp", or the domain for http and https.
+ *  One port per line, sorted by protocol then port number. */
 function portsCell(c) {
   const ports = c.ports || [];
   if (!ports.length) return h('span', { class: 'muted' }, t('clients.noPorts'));
   return h('div', { class: 'client-ports' },
-    ports.map((p) => h('span', {
+    [...ports].sort(comparePorts).map((p) => h('span', {
       class: `badge ${p.status === 'online' ? 'badge-info' : ''}`.trim(),
       title: p.where ? `${p.name} · ${p.type}` : `${p.name} · ${t('clients.privatePort')}`,
     },

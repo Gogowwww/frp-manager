@@ -1163,12 +1163,16 @@ legend.fieldset-title + * { clear: both; }
 .client-id { font-size: 12px; color: var(--text-3); margin-top: 2px; }
 .client-state { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--accent); }
 .client-ports-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
-.client-ports { display: flex; flex-wrap: wrap; gap: 4px; }
+/* Un port par ligne, pour distinguer le port de son protocole. */
+/* One port per line, to tell the port from its protocol. */
+.client-ports { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .client-traffic { display: flex; flex-direction: column; gap: 2px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .client-traffic-line { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .client-traffic-line .icon { width: 14px; height: 14px; color: var(--accent); }
 .client-traffic-line.is-up .icon { color: var(--info); }
-.client-conns { margin-top: 2px; font-size: 12px; color: var(--text-3); }
+/* Les connexions actives restent sur une ligne : la colonne s'élargit au besoin. */
+/* Active connections stay on one line: the column widens as needed. */
+.client-conns { margin-top: 2px; font-size: 12px; color: var(--text-3); white-space: nowrap; }
 /* Qualité de la liaison : latence, gigue et part des segments retransmis. */
 /* Link quality: latency, jitter and share of retransmitted segments. */
 .client-quality { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; font-variant-numeric: tabular-nums; }
